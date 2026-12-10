@@ -12,7 +12,7 @@ class CardTextParserResult {
 
 class CardTextParser {
   static final RegExp collectorNumberRegex = RegExp(
-    r'\b(\d{1,3}\s*/\s*\d{1,3}|SWSH\s*\d{1,3}|SV\s*\d{1,3}|PROMO\s+\d+)\b',
+    r'\b([A-Z]{0,3}\s*\d{1,3}\s*/\s*[A-Z]{0,3}\s*\d{1,3}|SWSH\s*\d{1,3}|SV\s*\d{1,3}|PROMO\s+\d+)\b',
     caseSensitive: false,
   );
 
@@ -31,6 +31,7 @@ class CardTextParser {
     'basic',
     'stage',
     'pokemon',
+    'ability',
   ];
 
   static CardTextParserResult parse(List<String> lines) {

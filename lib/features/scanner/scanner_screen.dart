@@ -270,81 +270,169 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
     if (searchQuery.isEmpty) return;
 
     final cacheKey = '$cardName|$collectorNo';
-    Map<String, dynamic>? selectedCard;
     List<dynamic> results = [];
 
     if (_lookupCache.containsKey(cacheKey)) {
       final cached = _lookupCache[cacheKey];
-      if (cached is Map<String, dynamic>) {
-        selectedCard = cached;
-      } else if (cached is List && cached.isNotEmpty) {
-        selectedCard = cached.first as Map<String, dynamic>;
+      if (cached is List && cached.isNotEmpty) {
+        results = cached;
       }
     } else {
       results = await _tcgClient.searchCards(searchQuery);
       if (results.isNotEmpty) {
-        if (collectorNo != null) {
-          final exactMatch = results.firstWhere(
-            (c) => c['localId']?.toString().toLowerCase() == collectorNo.toLowerCase(),
-            orElse: () => null,
-          );
-          if (exactMatch != null) {
-            selectedCard = exactMatch as Map<String, dynamic>;
-          } else {
-            selectedCard = results.first as Map<String, dynamic>;
-          }
-        } else {
-          selectedCard = results.first as Map<String, dynamic>;
-        }
-        _lookupCache[cacheKey] = selectedCard;
+        _lookupCache[cacheKey] = results;
       }
     }
 
-    if (selectedCard != null && mounted) {
-      final cardId = selectedCard['id'] ?? 'unknown';
-      final rawImageUrl = selectedCard['image'];
-      final price = _extractPrice(selectedCard, 'Normal');
-      final firstDex = (selectedCard['dexId'] as List?)?.first as int?;
-      final setName = selectedCard['set']?['name'];
-      final localId = selectedCard['localId'];
+    if (results.isNotEmpty && mounted) {
+      Map<String, dynamic>? selectedCard;
 
-      String localPath = rawImageUrl != null ? '$rawImageUrl/high.webp' : '';
-      try {
-        if (rawImageUrl != null) {
-          localPath = await _downloadOfficialImage(cardId, rawImageUrl) ?? localPath;
-        }
-      } catch (_) {}
+      if (collectorNo != null) {
+        final cleanCollectorNo = collectorNo.replaceAll(' ', '').toLowerCase();
+        final exactMatches = results.where((c) {
+          final localId = c['localId']?.toString().replaceAll(' ', '').toLowerCase() ?? '';
+          return localId == cleanCollectorNo || cleanCollectorNo.contains(localId) || localId.contains(cleanCollectorNo);
+        }).toList();
 
-      setState(() {
-        final existingIndex = _batchItems.indexWhere((item) => item.cardId == cardId && item.variant == 'Normal');
-        if (existingIndex >= 0) {
-          final existing = _batchItems[existingIndex];
-          _batchItems[existingIndex] = existing.copyWith(quantity: existing.quantity + 1);
-          _lastRecognizedToastCard = _batchItems[existingIndex];
+        if (exactMatches.length == 1) {
+          selectedCard = exactMatches.first as Map<String, dynamic>;
+        } else if (exactMatches.length > 1) {
+          await _showVariantPickerModal(exactMatches);
+          return;
+        } else if (results.length == 1) {
+          selectedCard = results.first as Map<String, dynamic>;
         } else {
-          final newItem = CardItem(
-            cardId: cardId,
-            name: selectedCard!['name'] ?? cardName ?? 'Unknown',
-            setName: setName,
-            collectorNumber: localId,
-            dexId: firstDex,
-            variant: 'Normal',
-            localImagePath: localPath,
-            priceUsd: price,
-            quantity: 1,
-            scannedAt: DateTime.now().millisecondsSinceEpoch,
-          );
-          _batchItems.insert(0, newItem);
-          _lastRecognizedToastCard = newItem;
+          await _showVariantPickerModal(results);
+          return;
         }
-      });
+      } else if (results.length == 1) {
+        selectedCard = results.first as Map<String, dynamic>;
+      } else {
+        await _showVariantPickerModal(results);
+        return;
+      }
 
-      _showToastBanner();
+      await _processSelectedCard(selectedCard);
     }
 
     Timer(const Duration(milliseconds: 1500), () {
       _lastScannedKey = null;
     });
+  }
+
+  Future<void> _showVariantPickerModal(List<dynamic> cards) async {
+    if (!mounted) return;
+    final chosen = await showModalBottomSheet<Map<String, dynamic>>(
+      context: context,
+      backgroundColor: const Color(0xFF17171A),
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        side: BorderSide(color: Color(0xFF2A2A30), width: 2.0),
+      ),
+      builder: (ctx) {
+        return Container(
+          constraints: BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.7),
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text(
+                'Select Exact Card Variant / Set',
+                style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 12),
+              Expanded(
+                child: ListView.builder(
+                  itemCount: cards.length,
+                  itemBuilder: (context, index) {
+                    final card = cards[index] as Map<String, dynamic>;
+                    final name = card['name'] ?? 'Unknown';
+                    final setName = card['set']?['name'] ?? 'Set ---';
+                    final localId = card['localId'] ?? '';
+                    final imageUrl = card['image'];
+                    final price = _extractPrice(card, 'Normal');
+
+                    return Container(
+                      margin: const EdgeInsets.only(bottom: 10),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF0E0E10),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: const Color(0xFF2A2A30), width: 1.5),
+                      ),
+                      child: ListTile(
+                        leading: imageUrl != null
+                            ? ClipRRect(
+                                borderRadius: BorderRadius.circular(6),
+                                child: Image.network('$imageUrl/low.webp', width: 40, height: 55, fit: BoxFit.cover, errorBuilder: (c, e, s) => const Icon(Icons.style, color: Colors.white54)),
+                              )
+                            : const Icon(Icons.style, color: Colors.white54),
+                        title: Text(name, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14)),
+                        subtitle: Text('$setName • No. $localId', style: const TextStyle(color: Colors.white70, fontSize: 12)),
+                        trailing: Text(
+                          price != null ? '\$${price.toStringAsFixed(2)}' : 'N/A',
+                          style: const TextStyle(color: Color(0xFF7CFFB2), fontWeight: FontWeight.bold, fontFamily: 'monospace', fontSize: 13),
+                        ),
+                        onTap: () => Navigator.pop(ctx, card),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+
+    if (chosen != null && mounted) {
+      await _processSelectedCard(chosen);
+    }
+  }
+
+  Future<void> _processSelectedCard(Map<String, dynamic> cardData) async {
+    final cardId = cardData['id'] ?? 'unknown';
+    final cardDetail = await _tcgClient.getCardDetail(cardId) ?? cardData;
+
+    final rawImageUrl = cardDetail['image'] ?? cardData['image'];
+    final price = _extractPrice(cardDetail, 'Normal') ?? _extractPrice(cardData, 'Normal');
+    final firstDex = (cardDetail['dexId'] as List?)?.first as int?;
+    final setName = cardDetail['set']?['name'] ?? cardData['set']?['name'] ?? cardData['setName'] ?? 'Special Set';
+    final localId = cardDetail['localId'] ?? cardData['localId'];
+    final cardName = cardDetail['name'] ?? cardData['name'] ?? 'Unknown';
+
+    String localPath = rawImageUrl != null ? '$rawImageUrl/high.webp' : '';
+    try {
+      if (rawImageUrl != null) {
+        localPath = await _downloadOfficialImage(cardId, rawImageUrl) ?? localPath;
+      }
+    } catch (_) {}
+
+    setState(() {
+      final existingIndex = _batchItems.indexWhere((item) => item.cardId == cardId && item.variant == 'Normal');
+      if (existingIndex >= 0) {
+        final existing = _batchItems[existingIndex];
+        _batchItems[existingIndex] = existing.copyWith(quantity: existing.quantity + 1);
+        _lastRecognizedToastCard = _batchItems[existingIndex];
+      } else {
+        final newItem = CardItem(
+          cardId: cardId,
+          name: cardName,
+          setName: setName,
+          collectorNumber: localId,
+          dexId: firstDex,
+          variant: 'Normal',
+          localImagePath: localPath,
+          priceUsd: price,
+          quantity: 1,
+          scannedAt: DateTime.now().millisecondsSinceEpoch,
+        );
+        _batchItems.insert(0, newItem);
+        _lastRecognizedToastCard = newItem;
+      }
+    });
+
+    _showToastBanner();
   }
 
   void _showToastBanner() {
@@ -364,10 +452,16 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
         final prices = tcgplayer['prices'] as Map<String, dynamic>;
         for (final pMap in prices.values) {
           if (pMap is Map<String, dynamic>) {
-            final market = pMap['market'] ?? pMap['mid'] ?? pMap['low'];
+            final market = pMap['market'] ?? pMap['mid'] ?? pMap['low'] ?? pMap['high'];
             if (market != null) return (market as num).toDouble();
           }
         }
+      }
+      final cardmarket = cardData['cardmarket'];
+      if (cardmarket != null && cardmarket['prices'] != null) {
+        final prices = cardmarket['prices'] as Map<String, dynamic>;
+        final avg = prices['averageSellPrice'] ?? prices['trendPrice'] ?? prices['lowPrice'] ?? prices['average1'];
+        if (avg != null) return (avg as num).toDouble();
       }
     } catch (_) {}
     return null;
@@ -612,42 +706,15 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
                   Navigator.pop(dialogCtx);
                   final results = await _tcgClient.searchCards(query);
                   if (mounted && results.isNotEmpty) {
-                    final cardData = results.first as Map<String, dynamic>;
-                    final cardId = cardData['id'] ?? 'unknown';
-                    final rawImageUrl = cardData['image'];
-                    final price = _extractPrice(cardData, 'Normal');
-                    final firstDex = (cardData['dexId'] as List?)?.first as int?;
-                    final setName = cardData['set']?['name'];
-                    final localId = cardData['localId'];
-
-                    String localPath = rawImageUrl != null ? '$rawImageUrl/high.webp' : '';
-                    try {
-                      if (rawImageUrl != null) {
-                        localPath = await _downloadOfficialImage(cardId, rawImageUrl) ?? localPath;
-                      }
-                    } catch (_) {}
-
-                    setState(() {
-                      final newItem = CardItem(
-                        cardId: cardId,
-                        name: cardData['name'] ?? query,
-                        setName: setName,
-                        collectorNumber: localId,
-                        dexId: firstDex,
-                        variant: 'Normal',
-                        localImagePath: localPath,
-                        priceUsd: price,
-                        quantity: 1,
-                        scannedAt: DateTime.now().millisecondsSinceEpoch,
-                      );
-                      _batchItems.insert(0, newItem);
-                      _lastRecognizedToastCard = newItem;
-                    });
-                    _showToastBanner();
+                    if (results.length == 1) {
+                      await _processSelectedCard(results.first as Map<String, dynamic>);
+                    } else {
+                      await _showVariantPickerModal(results);
+                    }
                   }
                 }
               },
-              child: const Text('Add'),
+              child: const Text('Search'),
             ),
           ],
         );

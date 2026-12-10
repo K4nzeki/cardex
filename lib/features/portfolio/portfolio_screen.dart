@@ -60,6 +60,126 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
     });
   }
 
+  void _showCardDetailModal(CardItem card, String imagePath) {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: const Color(0xFF17171A),
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        side: BorderSide(color: Color(0xFF2A2A30), width: 2.0),
+      ),
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (modalCtx, setModalState) {
+            return Padding(
+              padding: EdgeInsets.only(
+                left: 20,
+                right: 20,
+                top: 20,
+                bottom: MediaQuery.of(modalCtx).viewInsets.bottom + 24,
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Expanded(
+                        child: Text(
+                          card.name,
+                          style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.close, color: Colors.white70),
+                        onPressed: () => Navigator.pop(modalCtx),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Center(
+                    child: SizedBox(
+                      height: 200,
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(10),
+                        child: imagePath.startsWith('/') && File(imagePath).existsSync()
+                            ? Image.file(File(imagePath), fit: BoxFit.cover)
+                            : imagePath.startsWith('http')
+                                ? Image.network(imagePath, fit: BoxFit.cover, errorBuilder: (c, e, s) => const Icon(Icons.style, color: Colors.white38, size: 50))
+                                : const Icon(Icons.style, color: Colors.white38, size: 50),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF0E0E10),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: const Color(0xFF2A2A30), width: 1.5),
+                    ),
+                    child: Column(
+                      children: [
+                        _buildDetailRow('Set', card.setName ?? 'Unknown Set'),
+                        const Divider(color: Color(0xFF2A2A30), height: 16),
+                        _buildDetailRow('Collector No.', card.collectorNumber ?? '---'),
+                        const Divider(color: Color(0xFF2A2A30), height: 16),
+                        _buildDetailRow('Variant', card.variant),
+                        const Divider(color: Color(0xFF2A2A30), height: 16),
+                        _buildDetailRow('Quantity Owned', '${card.quantity}'),
+                        const Divider(color: Color(0xFF2A2A30), height: 16),
+                        _buildDetailRow('Market Price', '\$${card.priceUsd?.toStringAsFixed(2) ?? '0.00'}'),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 20),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: Colors.redAccent,
+                            side: const BorderSide(color: Colors.redAccent, width: 1.5),
+                            padding: const EdgeInsets.symmetric(vertical: 14),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                          ),
+                          icon: const Icon(Icons.delete_outline),
+                          label: const Text('Delete Card', style: TextStyle(fontWeight: FontWeight.bold)),
+                          onPressed: () async {
+                            if (card.id != null) {
+                              await DatabaseHelper.instance.deleteCard(card.id!);
+                            }
+                            if (!modalCtx.mounted) return;
+                            Navigator.pop(modalCtx);
+                            _loadCards();
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Widget _buildDetailRow(String label, String value) {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        Text(label, style: const TextStyle(color: Colors.white54, fontSize: 13)),
+        Text(value, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13)),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -83,7 +203,6 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
               mostValuable = cards.reduce((curr, next) => (curr.priceUsd ?? 0.0) > (next.priceUsd ?? 0.0) ? curr : next);
             }
 
-            // Extract available sets for filter chips
             final setNames = <String>['All Sets', ...cards.map((c) => c.setName ?? 'Unknown Set').where((s) => s.isNotEmpty).toSet()];
             final filteredCards = _selectedSetFilter == 'All Sets'
                 ? cards
@@ -186,7 +305,7 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
                             children: [
                               _buildStatItem('VALUATION', '\$${totalValue.toStringAsFixed(2)}', const Color(0xFF22C55E)),
                               _buildDivider(),
-                              _buildStatItem('STATUS', cards.isEmpty ? 'EMPTY' : 'ACTIVE', Color(0xFFEAB308)),
+                              _buildStatItem('STATUS', cards.isEmpty ? 'EMPTY' : 'ACTIVE', const Color(0xFFEAB308)),
                               _buildDivider(),
                               _buildStatItem('SYNCED', 'TCGdex', Colors.white54),
                             ],
@@ -288,7 +407,7 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
                   ),
                 ),
 
-                // Highlights Row (Most Valuable Card in Collection)
+                // Highlights Row
                 if (mostValuable != null)
                   SliverToBoxAdapter(
                     child: Padding(
@@ -365,7 +484,7 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
                     ),
                   ),
 
-                // 2-Column Card Grid (ONLY User's Scanned Cards)
+                // 2-Column Card Grid
                 cards.isEmpty
                     ? SliverFillRemaining(
                         child: Center(
@@ -419,86 +538,89 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
                                 imagePath = '${_documentsDir!.path}/$imagePath';
                               }
 
-                              return Container(
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFF1C1C1E),
-                                  borderRadius: BorderRadius.circular(16),
-                                  border: Border.all(color: const Color(0xFF242426), width: 1.5),
-                                ),
-                                child: Stack(
-                                  children: [
-                                    Column(
-                                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                                      children: [
-                                        Expanded(
-                                          child: Center(
-                                            child: Padding(
-                                              padding: const EdgeInsets.all(12),
-                                              child: ClipRRect(
-                                                borderRadius: BorderRadius.circular(8),
-                                                child: imagePath.startsWith('/') && File(imagePath).existsSync()
-                                                    ? Image.file(File(imagePath), fit: BoxFit.cover)
-                                                    : imagePath.startsWith('http')
-                                                        ? Image.network(imagePath, fit: BoxFit.cover, errorBuilder: (c, e, s) => const Icon(Icons.style, color: Colors.white38, size: 40))
-                                                        : const Icon(Icons.style, color: Colors.white38, size: 40),
+                              return GestureDetector(
+                                onTap: () => _showCardDetailModal(card, imagePath),
+                                child: Container(
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFF1C1C1E),
+                                    borderRadius: BorderRadius.circular(16),
+                                    border: Border.all(color: const Color(0xFF242426), width: 1.5),
+                                  ),
+                                  child: Stack(
+                                    children: [
+                                      Column(
+                                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                                        children: [
+                                          Expanded(
+                                            child: Center(
+                                              child: Padding(
+                                                padding: const EdgeInsets.all(12),
+                                                child: ClipRRect(
+                                                  borderRadius: BorderRadius.circular(8),
+                                                  child: imagePath.startsWith('/') && File(imagePath).existsSync()
+                                                      ? Image.file(File(imagePath), fit: BoxFit.cover)
+                                                      : imagePath.startsWith('http')
+                                                          ? Image.network(imagePath, fit: BoxFit.cover, errorBuilder: (c, e, s) => const Icon(Icons.style, color: Colors.white38, size: 40))
+                                                          : const Icon(Icons.style, color: Colors.white38, size: 40),
+                                                ),
                                               ),
                                             ),
                                           ),
-                                        ),
-                                        Padding(
-                                          padding: const EdgeInsets.all(12),
-                                          child: Column(
-                                            crossAxisAlignment: CrossAxisAlignment.start,
-                                            children: [
-                                              Text(
-                                                card.name,
-                                                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13),
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                              ),
-                                              const SizedBox(height: 4),
-                                              Row(
-                                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                                children: [
-                                                  Text(
-                                                    card.collectorNumber != null ? 'No. ${card.collectorNumber}' : (card.setName ?? 'Card'),
-                                                    style: const TextStyle(color: Colors.white54, fontSize: 11, fontFamily: 'monospace'),
-                                                    maxLines: 1,
-                                                    overflow: TextOverflow.ellipsis,
-                                                  ),
-                                                  Text(
-                                                    '\$${card.priceUsd?.toStringAsFixed(2) ?? '0.00'}',
-                                                    style: const TextStyle(
-                                                      color: Color(0xFF22C55E),
-                                                      fontWeight: FontWeight.bold,
-                                                      fontSize: 13,
-                                                      fontFamily: 'monospace',
+                                          Padding(
+                                            padding: const EdgeInsets.all(12),
+                                            child: Column(
+                                              crossAxisAlignment: CrossAxisAlignment.start,
+                                              children: [
+                                                Text(
+                                                  card.name,
+                                                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13),
+                                                  maxLines: 1,
+                                                  overflow: TextOverflow.ellipsis,
+                                                ),
+                                                const SizedBox(height: 4),
+                                                Row(
+                                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                                  children: [
+                                                    Text(
+                                                      card.collectorNumber != null ? 'No. ${card.collectorNumber}' : (card.setName ?? 'Card'),
+                                                      style: const TextStyle(color: Colors.white54, fontSize: 11, fontFamily: 'monospace'),
+                                                      maxLines: 1,
+                                                      overflow: TextOverflow.ellipsis,
                                                     ),
-                                                  ),
-                                                ],
-                                              ),
-                                            ],
+                                                    Text(
+                                                      '\$${card.priceUsd?.toStringAsFixed(2) ?? '0.00'}',
+                                                      style: const TextStyle(
+                                                        color: Color(0xFF22C55E),
+                                                        fontWeight: FontWeight.bold,
+                                                        fontSize: 13,
+                                                        fontFamily: 'monospace',
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ),
+                                              ],
+                                            ),
                                           ),
-                                        ),
-                                      ],
-                                    ),
-                                    if (card.quantity > 1)
-                                      Positioned(
-                                        top: 8,
-                                        right: 8,
-                                        child: Container(
-                                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                          decoration: BoxDecoration(
-                                            color: const Color(0xFFEAB308),
-                                            borderRadius: BorderRadius.circular(10),
-                                          ),
-                                          child: Text(
-                                            'x${card.quantity}',
-                                            style: const TextStyle(color: Colors.black, fontWeight: FontWeight.bold, fontSize: 11),
-                                          ),
-                                        ),
+                                        ],
                                       ),
-                                  ],
+                                      if (card.quantity > 1)
+                                        Positioned(
+                                          top: 8,
+                                          right: 8,
+                                          child: Container(
+                                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                            decoration: BoxDecoration(
+                                              color: const Color(0xFFEAB308),
+                                              borderRadius: BorderRadius.circular(10),
+                                            ),
+                                            child: Text(
+                                              'x${card.quantity}',
+                                              style: const TextStyle(color: Colors.black, fontWeight: FontWeight.bold, fontSize: 11),
+                                            ),
+                                          ),
+                                        ),
+                                    ],
+                                  ),
                                 ),
                               );
                             },
