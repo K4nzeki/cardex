@@ -1,85 +1,52 @@
-You are a senior Flutter engineer and design engineer steeped in Apple Design and Emil Kowalski’s design-engineering principles. Build a complete, production-quality, buttery-smooth local-first Pokémon card scanner and digital Pokédex mobile app in Flutter (Dart, null-safe, Flutter stable). Deliver working code, hard craft, and tactile physics—not pseudocode.
+I went through the scanner (scanner_screen.dart, scan_parser.dart, tcgdex_client.dart, manifests). Here is what's limiting it, in priority order.
 
-1. Hard Architecture Rules (Ponytail & Local-First)
-   - 100% local data. All card records live in on-device SQLite; all card images are cached in the app's local documents directory.
-   - Forbidden: Firebase, Supabase, any backend server, user accounts, login screens, analytics SDKs, and cloud sync. The only network calls allowed are (a) card metadata/price lookups, (b) card image downloads, and (c) exchange-rate fetches described below.
-   - Raw camera photos are never saved. The camera is used only to run OCR. Pokédex images come exclusively from the official API artwork.
-   - Fully usable offline for browsing the Pokédex, cached images, sorting, totals, and currency conversion (using cached rates).
-   - YAGNI & Minimal Diff: No over-engineering, no unnecessary wrappers or abstractions. Keep the codebase lean and direct.
+1. Blockers: the scanner can't work at all without these
+   The main AndroidManifest.xml declares neither CAMERA nor INTERNET. Only the debug manifest has INTERNET, so a release build can't reach TCGdex or download images. Camera permission requests will also fail. Add both to android/app/src/main/AndroidManifest.xml:
+   xml
+   <uses-permission android:name="android.permission.CAMERA"/>
+   <uses-permission android:name="android.permission.INTERNET"/>
+   <uses-feature android:name="android.hardware.camera" android:required="false"/>
+   The OCR image is built incorrectly on Android. _inputImageFromCameraImage passes only planes.first as yuv420, but ML Kit on Android expects NV21 (a single interleaved buffer) or bgra8888 on iOS. The camera plugin lets you request ImageFormatGroup.nv21 on Android, so switch to that and use InputImageFormat.nv21. This is the most common reason ML Kit returns empty or garbage text.
+   Rotation uses only sensorOrientation. It should also account for device orientation, and on front cameras, the mirror. For a portrait-locked rear camera, sensorOrientation is usually right, so locking the app to portrait (SystemChrome.setPreferredOrientations) is the simplest fix.
+2. The biggest accuracy gain: stop OCR-ing the whole frame
 
-2. Tech Stack
-   - `camera` for preview and frame capture
-   - `google_mlkit_text_recognition` for on-device OCR
-   - `sqflite` + `path_provider` + `path` for SQLite and file storage
-   - `http` or `dio` for API calls
-   - `flutter_riverpod` or `provider` for state management
-   - `shared_preferences` for settings (currency, cached-rate timestamp)
-   - `intl` for locale and currency formatting
-   - `archive` + `share_plus` for backup export
-   - `permission_handler` for camera permission
+The spec says "crop to viewfinder", but the code feeds ML Kit the entire frame. The result is lots of noise (table, background text, attack text), and the "first non-number line" heuristic then picks the wrong name.
 
-3. Design Engineering & Fluid Motion (`@apple-design`, `@emil-design-eng`, `@gestures`, `@animate`)
-   - **Dark Mode Only**: Near-black surfaces (`#0E0E10` / `#17171A`), high-contrast text, one solid accent color.
-   - **Zero Gradients**: No gradients anywhere. No decorative glows or blurred shadows. Crisp 1–2px borders on cards, sheets, and chips.
-   - **Instant Feedback**: Pressable elements respond on pointer-down with `scale(0.97)` (100–160ms transition).
-   - **World-Class Easing**: Never use `ease-in` for UI. Use strong custom ease-out curves (`cubic-bezier(0.23, 1, 0.32, 1)` for UI interactions, 150–250ms; drawers/sheets 300–500ms).
-   - **Interruptible Physics & Gestures**:
-     - Track phase (pointer down): 1:1 direct manipulation tracking without lag or spring delay. Position maps directly to pointer.
-     - Release phase: Springs seeded with gesture release velocity; project momentum forward before snapping to targets.
-     - Interruptibility: Animations start from live presentation values so mid-flight interruptions never jump.
-     - Rubber-banding at scroll/drag boundaries.
-   - **Tactile Details**: Origin-aware popovers, subtle blur masking during heavy state crossfades, and touch targets ≥ 44×44px.
+Crop to the viewfinder rectangle (63:88) before OCR. Map the on-screen 260×380 box to image coordinates, accounting for rotation and CameraPreview scaling.
+Split the card into two regions and parse each separately:
+Top strip (about top 12%): the name. Ignore everything else.
+Bottom strip (about bottom 10%): the collector number, e.g. 025/102 or the set code.
+This removes most false positives and makes parse() far simpler.
 
-4. Features
-   4.1 Scanner Screen
-   - Full-screen camera preview with a card-aligned viewfinder (portrait ratio 63:88, rounded corners, crisp border, dimmed area outside).
-   - Capture frame, crop to viewfinder, run ML Kit OCR.
-   - Parse OCR: Card name (strip "Basic", "Stage 1", "HP", etc.), collector number via regex `\b(\d{1,3})\s*/\s*(\d{1,3})\b` (handle promo formats like SWSH123).
-   - Show clear loading state during OCR & API lookup.
-   - Manual fallback: "Search manually" button (always visible, promoted automatically if OCR fails twice).
-   - Handle permissions, low light (torch toggle), no OCR match, and multiple API matches (pick list with thumbnails).
+Also, the viewfinder is a fixed 260×380 (ratio 0.684 vs. the card's 0.716). Size it from the screen width using 63:88 so the crop matches a real card.
 
-   4.2 Card Lookup (TCGdex)
-   - Use `https://api.tcgdex.net/v2/en/cards` (no API key). Search by name and filter by localId/set data when collector number is available.
-   - Extract card ID, name, set name, collector number, rarity, official image URL (append `/high.png` or `/high.webp`), and pricing (TCGplayer USD per finish where present, Cardmarket EUR fallback).
-   - Repository Pattern: Sit behind a `CardRepository` interface so alternate data providers can be swapped in seamlessly.
-   - Timeout and retry once on network failure; null-guard every price field.
-
-   4.3 Scan Confirmation Bottom Sheet
-   - Shown immediately after successful identification, before saving.
-   - Displays clean official card artwork, name, set name, collector number, rarity.
-   - Finish selector (Normal, Reverse Holo, Holofoil): enable only finishes with price data; update displayed price instantly on selection change.
-   - Live market price converted into the user's selected currency, with original USD value in small text.
-   - Buttons: "Save to Pokédex" (primary) and "Rescan" (secondary).
-   - On save: download image to local storage, then insert row. If download fails, abort and do not insert dead image paths.
-   - Duplicate check: if card and variant already exist, prompt ("Add another copy" vs "Cancel") and increment quantity.
-
-   4.4 Currency Conversion
-   - Auto-detect currency from device locale (fallback to USD). Settings screen with searchable currency switcher.
-   - Fetch rates from `https://api.frankfurter.dev/v2/rates` (base USD). Cache full rate table and timestamp locally. Refresh at most once daily when online.
-   - Store prices in DB in USD only; convert at display time. Changing currency re-renders the app instantly with zero DB migration.
-   - Format with `intl` using correct decimals (e.g. 0 decimals for JPY).
-
-   4.5 SQLite Schema
-   - Table `cards`: `id` (INTEGER PK), `card_id` (TEXT), `name` (TEXT), `set_name` (TEXT), `collector_number` (TEXT), `variant` (TEXT), `local_image_path` (TEXT), `price_usd` (REAL), `quantity` (INTEGER DEFAULT 1), `scanned_at` (INTEGER epoch ms).
-   - Indexes on `scanned_at` and `price_usd`. UNIQUE constraint on `(card_id, variant)`.
-   - Versioned migrations (`onUpgrade`) from day one. Store relative image file names resolved against the documents directory.
-
-   4.6 Pokédex Binder Grid
-   - 2-column grid on phones (3 on tablets), lazy `GridView.builder`.
-   - Tiles show local image, name, set name, converted price, and quantity badge if > 1. Crisp 1–2px border, rounded corners, scale-on-press feedback.
-   - Tap for detail view (larger image, price, finish, scan date, and delete with confirmation + cached image file deletion).
-   - Sort bar with 3 SQL query chips: Newest (`scanned_at DESC`), Oldest (`scanned_at ASC`), Highest Value (`price_usd DESC`, NULLs last). Persist sort in `shared_preferences`.
-   - Summary card at top: total cards owned, unique cards, total collection value in user currency (`SUM(price_usd * quantity)`).
-   - Empty state with prominent action.
-
-   4.7 Backup Export & Import
-   - Settings → "Export backup": creates ZIP containing `cards.json` and images folder, opens system share sheet (`share_plus`) in an isolate/chunked worker.
-   - Settings → "Import backup": restores ZIP, validates schema, rewrites image paths, merges/replaces cleanly.
-
-5. Deliverables & Acceptance Criteria
-   - Complete `pubspec.yaml` with pinned versions.
-   - Android/iOS config notes (permissions, minSdkVersion).
-   - Unit tests for OCR/collector parser, currency conversion & formatting, and the 3 SQL sort queries.
-   - Airplane mode test: Pokédex, cached images, sorting, totals, and currency display all fully functional.
-   - `flutter analyze` is completely clean.
+3. Parser fixes (scan_parser.dart)
+   cleanName strips every digit and all non-alphanumerics, which turns Farfetch'd, Porygon2, Mr. Mime, and Flabébé into wrong strings. Keep letters, apostrophes, periods, hyphens, and accented characters (use TextRecognitionScript.latin and don't strip é).
+   It removes VMAX, VSTAR, MEGA from the name, so Charizard VMAX searches as Charizard and returns dozens of cards. Keep these suffixes, plus ex/EX/GX/V, since they are part of the card name.
+   The 'pokemon' / 'basic' / 'stage' line skip is applied per line, but OCR often merges these onto the same line as the name (BASIC Pikachu). Strip them as tokens instead of skipping the whole line.
+   The collector regex PROMO\s*\d* can match with no digits. Require at least one digit.
+   The regex accepts SV\s*\d{1,3} but TCGdex local IDs for newer sets are zero-padded (025, SVP 045). Normalize by stripping leading zeros on comparison.
+   Lock detection requires two consecutive frames with an identical key. One OCR character flip resets it forever. Use a small vote window instead, e.g. lock when the same collector number appears in 3 of the last 5 frames, and when the name is within edit distance 1.
+4. Lookup logic (tcgdex_client.dart and _handleLock)
+   The query isn't URL-encoded (?name=$name). Names with spaces or apostrophes break. Use Uri.https('api.tcgdex.net', '/v2/en/cards', {'name': name}).
+   TCGdex name search is a partial match, so Pikachu returns hundreds of cards. When you have a number, filter by localId and the set total (officialCount in the set data), not by localId alone. 025 exists in nearly every set.
+   searchQuery = cardName ?? collectorNo falls back to searching TCGdex by the collector number as if it were a name. That never matches. If you only have a number, tell the user, or prompt for the name.
+   The retry just duplicates the whole request in a catch. Replace it with a single small helper with one retry on timeout/5xx.
+   Cache lookup results on disk (or at least per-session by name+number) so re-scanning a card is instant. You already have a map, but it is wiped when the screen closes.
+5. Performance and responsiveness
+   The 220ms throttle is fine, but setState for _liveOcrText fires on every frame and rebuilds the whole screen. Move it into a ValueNotifier with a ValueListenableBuilder, and remove it from release builds entirely.
+   ResolutionPreset.high (720p+) is more than OCR needs and slows each frame. ResolutionPreset.medium after cropping works well and cuts latency. Alternatively keep high but crop first so ML Kit processes fewer pixels.
+   _isBusy is cleared in finally but _lastScanTime is set before the work. Set it after completion so a slow OCR pass doesn't immediately trigger the next frame.
+   Enable continuous autofocus and set the focus/exposure point to the viewfinder center: setFocusMode(FocusMode.auto) and setFocusPoint(Offset(0.5, 0.5)). Blurry text is the #1 cause of misreads, and cards at close range often miss focus.
+   Dispose the TextRecognizer (_textRecognizer.close()) and the controller in dispose(). Confirm that is done. Otherwise you leak native resources.
+6. UX details that make it feel more reliable
+   Promote manual search after two failed locks, as your Prompt says, rather than a flat 8-second timer. Count failures instead.
+   Show what the app thinks it sees (name + number chip) before locking, so the user can reposition.
+   Add a short hint when the frame is too dark (auto-suggest the torch if the average luminance of the Y plane is low). This is cheap to compute from the NV21 buffer.
+   Replace .withOpacity() (deprecated) with .withValues(alpha: ...) so flutter analyze stays clean.
+   Suggested order of work
+   Manifest permissions + NV21 + portrait lock (fixes "nothing happens").
+   Crop to the viewfinder and split into name/number regions.
+   Parser fixes and URL-encoding.
+   Filter results by localId + set size; improve lock voting.
+   Perf cleanups (ValueNotifier, resolution, focus).

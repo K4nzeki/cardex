@@ -14,7 +14,7 @@ class CardTextParserResult {
 
 class CardTextParser {
   static final RegExp collectorNumberRegex = RegExp(
-    r'\b(\d{1,3}\s*/\s*\d{1,3}|SWSH\s*\d{1,3}|SV\s*\d{1,3}|PROMO\s*\d*)\b',
+    r'\b(\d{1,3}\s*/\s*\d{1,3}|SWSH\s*\d{1,3}|SV\s*\d{1,3}|PROMO\s+\d+)\b',
     caseSensitive: false,
   );
 
@@ -43,7 +43,6 @@ class CardTextParser {
       }
     }
 
-    // Fallback name if we found collector number but no name: use first non-empty line
     if (name == null && collectorNumber != null && lines.isNotEmpty) {
       for (final l in lines) {
         final cleaned = cleanName(l);
@@ -59,11 +58,10 @@ class CardTextParser {
 
   static String? cleanName(String text) {
     var s = text;
-    s = s.replaceAll(RegExp(r'\b(Basic|Stage\s*1|Stage\s*2|VMAX|VSTAR|MEGA|RESTORED)\b', caseSensitive: false), '');
+    s = s.replaceAll(RegExp(r'\b(Basic|Stage\s*1|Stage\s*2|RESTORED)\b', caseSensitive: false), '');
     s = s.replaceAll(RegExp(r'\bHP\s*\d+\b', caseSensitive: false), '');
     s = s.replaceAll(RegExp(r'\b\d+\s*HP\b', caseSensitive: false), '');
-    s = s.replaceAll(RegExp(r'\d+'), '');
-    s = s.replaceAll(RegExp(r"[^a-zA-Z0-9\s\-\.']"), '');
+    s = s.replaceAll(RegExp(r"[^a-zA-ZÀ-ÿ0-9\s\-\.'vVxXgG]"), '');
     s = s.trim();
     if (s.isEmpty) return null;
     return s;

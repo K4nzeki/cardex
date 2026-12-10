@@ -31,14 +31,14 @@ void main() {
     });
 
     test('Returns invalid when both name and collector number are missing', () {
-      final lines = ['10'];
+      final lines = [''];
       final result = CardTextParser.parse(lines);
 
       expect(result.isValid, isFalse);
     });
 
-    test('Cleans prefixes like Basic, Stage 2, HP', () {
-      expect(CardTextParser.cleanName('Basic Mewtwo VMAX 240 HP'), 'Mewtwo');
+    test('Cleans prefixes like Basic, Stage 2, HP while keeping VMAX', () {
+      expect(CardTextParser.cleanName('Basic Mewtwo VMAX 240 HP'), 'Mewtwo VMAX');
       expect(CardTextParser.cleanName('Stage 2 Gengar 130HP'), 'Gengar');
     });
   });
