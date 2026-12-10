@@ -28,6 +28,7 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
   bool _isLocked = false;
   bool _isBorderGreen = false;
   bool _showNotRecognized = false;
+  String _liveOcrText = '';
 
   final TextRecognizer _textRecognizer = TextRecognizer(script: TextRecognitionScript.latin);
   final TCGdexClient _tcgClient = TCGdexClient();
@@ -37,7 +38,7 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
   Timer? _notRecognizedTimer;
   String? _lastScannedKey;
 
-  // In-memory lookup cache: "name|localId" -> Map<String, dynamic> detail or search results
+  // In-memory lookup cache
   final Map<String, dynamic> _lookupCache = {};
 
   @override
@@ -75,7 +76,7 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
         camera,
         ResolutionPreset.high,
         enableAudio: false,
-        imageFormatGroup: Platform.isAndroid ? ImageFormatGroup.nv21 : ImageFormatGroup.bgra8888,
+        imageFormatGroup: Platform.isAndroid ? ImageFormatGroup.yuv420 : ImageFormatGroup.bgra8888,
       );
 
       await _controller!.initialize();
@@ -135,7 +136,7 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
     if (_isBusy || _isLocked) return;
 
     final now = DateTime.now();
-    if (now.difference(_lastScanTime).inMilliseconds < 250) return; // Throttle OCR to ~250ms
+    if (now.difference(_lastScanTime).inMilliseconds < 220) return; // Throttle to ~220ms
     _lastScanTime = now;
     _isBusy = true;
 
@@ -157,10 +158,15 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
 
       final parsed = CardTextParser.parse(lines);
 
+      if (mounted) {
+        setState(() {
+          _liveOcrText = lines.isNotEmpty ? lines.take(3).join(' | ') : '';
+        });
+      }
+
       if (parsed.isValid) {
         final lockTriggered = _lockDetector.processFrame(parsed);
 
-        // Don't re-lock on card that was just saved unless it left frame
         if (lockTriggered && parsed.key != _lastScannedKey) {
           await _handleLock(parsed);
         }
@@ -195,26 +201,16 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
         break;
     }
 
-    final format = Platform.isAndroid ? InputImageFormat.nv21 : InputImageFormat.bgra8888;
-
-    int totalLength = 0;
-    for (final Plane plane in image.planes) {
-      totalLength += plane.bytes.length;
-    }
-    final bytes = Uint8List(totalLength);
-    int offset = 0;
-    for (final Plane plane in image.planes) {
-      bytes.setRange(offset, offset + plane.bytes.length, plane.bytes);
-      offset += plane.bytes.length;
-    }
+    final format = Platform.isAndroid ? InputImageFormat.yuv420 : InputImageFormat.bgra8888;
+    final plane = image.planes.first;
 
     return InputImage.fromBytes(
-      bytes: bytes,
+      bytes: plane.bytes,
       metadata: InputImageMetadata(
         size: Size(image.width.toDouble(), image.height.toDouble()),
         rotation: rotation,
         format: format,
-        bytesPerRow: image.planes.first.bytesPerRow,
+        bytesPerRow: plane.bytesPerRow,
       ),
     );
   }
@@ -237,33 +233,39 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
 
     await _stopStream();
 
-    final cardName = parsed.name!;
-    final collectorNo = parsed.collectorNumber!;
+    final cardName = parsed.name;
+    final collectorNo = parsed.collectorNumber;
 
-    // Perform TCGdex Lookup (with cache)
-    final cacheKey = '$cardName|$collectorNo';
-    Map<String, dynamic>? selectedCard;
     List<dynamic> results = [];
+    Map<String, dynamic>? selectedCard;
 
-    if (_lookupCache.containsKey(cacheKey)) {
-      final cached = _lookupCache[cacheKey];
-      if (cached is Map<String, dynamic>) {
-        selectedCard = cached;
-      } else if (cached is List) {
-        results = cached;
-      }
-    } else {
-      results = await _tcgClient.searchCards(cardName);
-      if (results.isNotEmpty) {
-        final exactMatch = results.firstWhere(
-          (c) => c['localId']?.toString().toLowerCase() == collectorNo.toLowerCase(),
-          orElse: () => null,
-        );
-        if (exactMatch != null) {
-          selectedCard = exactMatch as Map<String, dynamic>;
-          _lookupCache[cacheKey] = selectedCard;
-        } else {
-          _lookupCache[cacheKey] = results;
+    final searchQuery = cardName ?? collectorNo ?? '';
+    if (searchQuery.isNotEmpty) {
+      final cacheKey = '$cardName|$collectorNo';
+      if (_lookupCache.containsKey(cacheKey)) {
+        final cached = _lookupCache[cacheKey];
+        if (cached is Map<String, dynamic>) {
+          selectedCard = cached;
+        } else if (cached is List) {
+          results = cached;
+        }
+      } else {
+        results = await _tcgClient.searchCards(searchQuery);
+        if (results.isNotEmpty) {
+          if (collectorNo != null) {
+            final exactMatch = results.firstWhere(
+              (c) => c['localId']?.toString().toLowerCase() == collectorNo.toLowerCase(),
+              orElse: () => null,
+            );
+            if (exactMatch != null) {
+              selectedCard = exactMatch as Map<String, dynamic>;
+              _lookupCache[cacheKey] = selectedCard;
+            } else {
+              _lookupCache[cacheKey] = results;
+            }
+          } else {
+            _lookupCache[cacheKey] = results;
+          }
         }
       }
     }
@@ -281,7 +283,7 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
     } else {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('No match for "$cardName" ($collectorNo) in TCGdex.'),
+          content: Text('No match found for "$searchQuery". Try manual search.'),
           backgroundColor: const Color(0xFFE53935),
         ),
       );
@@ -376,7 +378,6 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  // Title & Collector No
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
@@ -409,7 +410,6 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
                   ),
                   const SizedBox(height: 12),
 
-                  // Image Preview with Finish Badge Overlay
                   if (rawImageUrl != null)
                     Stack(
                       children: [
@@ -471,7 +471,6 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
                     ),
                   const SizedBox(height: 12),
 
-                  // Variant selection
                   Row(
                     children: ['Normal', 'Reverse Holo', 'Holofoil'].map((v) {
                       final isSelected = selectedVariant == v;
@@ -508,7 +507,6 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
                   ),
                   const SizedBox(height: 12),
 
-                  // Price readout
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
                     decoration: BoxDecoration(
@@ -534,7 +532,6 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
                   ),
                   const SizedBox(height: 16),
 
-                  // Buttons: Save / Rescan
                   Row(
                     children: [
                       Expanded(
@@ -841,31 +838,46 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF17171A).withOpacity(0.9),
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(color: const Color(0xFF2A2A30), width: 1.5),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Container(
-                        width: 8,
-                        height: 8,
-                        decoration: BoxDecoration(
-                          color: _isLocked ? const Color(0xFF4CAF50) : const Color(0xFF2196F3),
-                          shape: BoxShape.circle,
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF17171A).withOpacity(0.9),
+                        borderRadius: BorderRadius.circular(20),
+                        border: Border.all(color: const Color(0xFF2A2A30), width: 1.5),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            width: 8,
+                            height: 8,
+                            decoration: BoxDecoration(
+                              color: _isLocked ? const Color(0xFF4CAF50) : const Color(0xFF2196F3),
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            _isLocked ? 'Card found' : 'Looking for a card…',
+                            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13),
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (_liveOcrText.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4, left: 4),
+                        child: Text(
+                          'OCR: $_liveOcrText',
+                          style: const TextStyle(color: Color(0xFF7CFFB2), fontSize: 11, fontFamily: 'monospace'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                         ),
                       ),
-                      const SizedBox(width: 8),
-                      Text(
-                        _isLocked ? 'Card found' : 'Looking for a card…',
-                        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13),
-                      ),
-                    ],
-                  ),
+                  ],
                 ),
 
                 _ScaleButton(

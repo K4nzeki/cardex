@@ -30,8 +30,8 @@ void main() {
       expect(result.collectorNumber, 'SWSH123');
     });
 
-    test('Returns invalid when missing collector number', () {
-      final lines = ['Pikachu', 'Gnaw 10'];
+    test('Returns invalid when both name and collector number are missing', () {
+      final lines = ['10'];
       final result = CardTextParser.parse(lines);
 
       expect(result.isValid, isFalse);

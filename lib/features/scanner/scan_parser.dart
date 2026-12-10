@@ -1,13 +1,15 @@
 class CardTextParserResult {
   final String? name;
   final String? collectorNumber;
+  final List<String> rawLines;
 
-  const CardTextParserResult({this.name, this.collectorNumber});
+  const CardTextParserResult({this.name, this.collectorNumber, this.rawLines = const []});
 
   bool get isValid =>
-      name != null && name!.isNotEmpty && collectorNumber != null && collectorNumber!.isNotEmpty;
+      (collectorNumber != null && collectorNumber!.isNotEmpty) ||
+      (name != null && name!.isNotEmpty);
 
-  String get key => '${name!.toLowerCase().trim()}|${collectorNumber!.toLowerCase().trim()}';
+  String get key => '${name?.toLowerCase().trim() ?? ''}|${collectorNumber?.toLowerCase().trim() ?? ''}';
 }
 
 class CardTextParser {
@@ -41,7 +43,18 @@ class CardTextParser {
       }
     }
 
-    return CardTextParserResult(name: name, collectorNumber: collectorNumber);
+    // Fallback name if we found collector number but no name: use first non-empty line
+    if (name == null && collectorNumber != null && lines.isNotEmpty) {
+      for (final l in lines) {
+        final cleaned = cleanName(l);
+        if (cleaned != null && cleaned.length >= 2 && !collectorNumberRegex.hasMatch(cleaned)) {
+          name = cleaned;
+          break;
+        }
+      }
+    }
+
+    return CardTextParserResult(name: name, collectorNumber: collectorNumber, rawLines: lines);
   }
 
   static String? cleanName(String text) {
@@ -49,7 +62,7 @@ class CardTextParser {
     s = s.replaceAll(RegExp(r'\b(Basic|Stage\s*1|Stage\s*2|VMAX|VSTAR|MEGA|RESTORED)\b', caseSensitive: false), '');
     s = s.replaceAll(RegExp(r'\bHP\s*\d+\b', caseSensitive: false), '');
     s = s.replaceAll(RegExp(r'\b\d+\s*HP\b', caseSensitive: false), '');
-    s = s.replaceAll(RegExp(r'\d+'), ''); // remove trailing numbers / HP values
+    s = s.replaceAll(RegExp(r'\d+'), '');
     s = s.replaceAll(RegExp(r"[^a-zA-Z0-9\s\-\.']"), '');
     s = s.trim();
     if (s.isEmpty) return null;
