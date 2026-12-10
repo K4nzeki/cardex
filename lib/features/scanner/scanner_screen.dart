@@ -27,9 +27,7 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
   bool _permissionDenied = false;
   bool _isTorchOn = false;
   bool _isBusy = false;
-  bool _isScanningActive = true;
   bool _isBorderGreen = false;
-  String _liveOcrText = '';
 
   // Batch Session items
   final List<CardItem> _batchItems = [];
@@ -59,9 +57,7 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
     if (state == AppLifecycleState.inactive || state == AppLifecycleState.paused) {
       _stopStream();
     } else if (state == AppLifecycleState.resumed && mounted) {
-      if (_isScanningActive) {
-        _startStream();
-      }
+      _startStream();
     }
   }
 
@@ -117,9 +113,7 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
           _isInitialized = true;
           _permissionDenied = false;
         });
-        if (_isScanningActive) {
-          _startStream();
-        }
+        _startStream();
       }
     } catch (_) {
       if (mounted) {
@@ -163,7 +157,7 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
   }
 
   Future<void> _processCameraImage(CameraImage image) async {
-    if (_isBusy || !_isScanningActive) return;
+    if (_isBusy) return;
 
     final now = DateTime.now();
     if (now.difference(_lastScanTime).inMilliseconds < 250) return; // Throttle ~250ms
@@ -184,12 +178,6 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
       }
 
       final parsed = CardTextParser.parse(lines);
-
-      if (mounted) {
-        setState(() {
-          _liveOcrText = lines.isNotEmpty ? lines.take(3).join(' | ') : '';
-        });
-      }
 
       if (parsed.isValid) {
         final lockTriggered = _lockDetector.processFrame(parsed);
@@ -320,7 +308,6 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
       final setName = selectedCard['set']?['name'];
       final localId = selectedCard['localId'];
 
-      // Download official image or use URL
       String localPath = rawImageUrl != null ? '$rawImageUrl/high.webp' : '';
       try {
         if (rawImageUrl != null) {
@@ -355,7 +342,6 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
       _showToastBanner();
     }
 
-    // Reset scan key cooldown after 1.5s to allow scanning next card
     Timer(const Duration(milliseconds: 1500), () {
       _lastScannedKey = null;
     });
@@ -440,7 +426,6 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
                   ),
                   const SizedBox(height: 8),
 
-                  // Batch Summary LCD Badge
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                     decoration: BoxDecoration(
@@ -518,7 +503,6 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
                                         ],
                                       ),
                                     ),
-                                    // Quantity Stepper
                                     Row(
                                       children: [
                                         IconButton(
@@ -563,15 +547,10 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
                         for (final item in _batchItems) {
                           await DatabaseHelper.instance.insertOrUpdateCard(item);
                         }
-                        final count = _batchItems.length;
+                        if (!modalCtx.mounted) return;
                         _batchItems.clear();
                         Navigator.pop(modalCtx);
                         setState(() {});
-                        if (mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(content: Text('Saved $count batch items to Pokédex!'), backgroundColor: const Color(0xFF4CAF50)),
-                          );
-                        }
                       },
                       child: Container(
                         padding: const EdgeInsets.symmetric(vertical: 14),
@@ -746,7 +725,6 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
         children: [
           CameraPreview(_controller!),
 
-          // Viewfinder Frame (Optimized 63:88 card ratio)
           Center(
             child: AnimatedContainer(
               duration: const Duration(milliseconds: 150),
@@ -800,7 +778,6 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
             ),
           ),
 
-          // Top App Bar Controls
           Positioned(
             top: 48,
             left: 16,
@@ -808,7 +785,6 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                // Batch Session Badge Button
                 _ScaleButton(
                   onTap: _openBatchSessionModal,
                   child: Container(
@@ -832,7 +808,6 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
                   ),
                 ),
 
-                // Top Right Controls (Torch & Camera Switch)
                 Row(
                   children: [
                     if (_cameras.length > 1) ...[
@@ -874,7 +849,6 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
             ),
           ),
 
-          // Recognized Card Toast Banner at Bottom / Manual Search
           Positioned(
             bottom: 30,
             left: 16,
@@ -947,7 +921,6 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
                     ),
                   ),
 
-                // Manual Search Button
                 _ScaleButton(
                   onTap: _openManualSearchDialog,
                   child: Container(
