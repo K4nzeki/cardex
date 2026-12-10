@@ -408,12 +408,14 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
       }
     } catch (_) {}
 
+    late final CardItem cardToSave;
     setState(() {
       final existingIndex = _batchItems.indexWhere((item) => item.cardId == cardId && item.variant == 'Normal');
       if (existingIndex >= 0) {
         final existing = _batchItems[existingIndex];
         _batchItems[existingIndex] = existing.copyWith(quantity: existing.quantity + 1);
-        _lastRecognizedToastCard = _batchItems[existingIndex];
+        cardToSave = _batchItems[existingIndex];
+        _lastRecognizedToastCard = cardToSave;
       } else {
         final newItem = CardItem(
           cardId: cardId,
@@ -428,9 +430,12 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
           scannedAt: DateTime.now().millisecondsSinceEpoch,
         );
         _batchItems.insert(0, newItem);
+        cardToSave = newItem;
         _lastRecognizedToastCard = newItem;
       }
     });
+
+    await DatabaseHelper.instance.insertOrUpdateCard(cardToSave);
 
     _showToastBanner();
   }

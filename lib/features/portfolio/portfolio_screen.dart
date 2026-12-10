@@ -60,6 +60,183 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
     });
   }
 
+  void _openManualAddDialog() {
+    final nameController = TextEditingController();
+    final setController = TextEditingController();
+    final numberController = TextEditingController();
+    final priceController = TextEditingController();
+    final quantityController = TextEditingController(text: '1');
+    String selectedVariant = 'Normal';
+
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: const Color(0xFF17171A),
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        side: BorderSide(color: Color(0xFF2A2A30), width: 2.0),
+      ),
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (modalCtx, setModalState) {
+            return Padding(
+              padding: EdgeInsets.only(
+                left: 20,
+                right: 20,
+                top: 20,
+                bottom: MediaQuery.of(modalCtx).viewInsets.bottom + 24,
+              ),
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Text(
+                          'Manually Add Card',
+                          style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.close, color: Colors.white70),
+                          onPressed: () => Navigator.pop(modalCtx),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: nameController,
+                      style: const TextStyle(color: Colors.white),
+                      decoration: const InputDecoration(
+                        labelText: 'Card Name (e.g. Charizard VMAX)',
+                        labelStyle: TextStyle(color: Colors.white54),
+                        enabledBorder: UnderlineInputBorder(borderSide: BorderSide(color: Colors.white24)),
+                        focusedBorder: UnderlineInputBorder(borderSide: BorderSide(color: Color(0xFFEAB308))),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: setController,
+                      style: const TextStyle(color: Colors.white),
+                      decoration: const InputDecoration(
+                        labelText: 'Set Name (e.g. Base Set)',
+                        labelStyle: TextStyle(color: Colors.white54),
+                        enabledBorder: UnderlineInputBorder(borderSide: BorderSide(color: Colors.white24)),
+                        focusedBorder: UnderlineInputBorder(borderSide: BorderSide(color: Color(0xFFEAB308))),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: numberController,
+                            style: const TextStyle(color: Colors.white),
+                            decoration: const InputDecoration(
+                              labelText: 'Collector No. (e.g. 4/102)',
+                              labelStyle: TextStyle(color: Colors.white54),
+                              enabledBorder: UnderlineInputBorder(borderSide: BorderSide(color: Colors.white24)),
+                              focusedBorder: UnderlineInputBorder(borderSide: BorderSide(color: Color(0xFFEAB308))),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: TextField(
+                            controller: priceController,
+                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                            style: const TextStyle(color: Colors.white),
+                            decoration: const InputDecoration(
+                              labelText: 'Price USD (\$)',
+                              labelStyle: TextStyle(color: Colors.white54),
+                              enabledBorder: UnderlineInputBorder(borderSide: BorderSide(color: Colors.white24)),
+                              focusedBorder: UnderlineInputBorder(borderSide: BorderSide(color: Color(0xFFEAB308))),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+                    const Text('Variant', style: TextStyle(color: Colors.white54, fontSize: 13)),
+                    const SizedBox(height: 6),
+                    Row(
+                      children: ['Normal', 'Holofoil', 'Reverse Holo', 'Full Art'].map((v) {
+                        final isSelected = selectedVariant == v;
+                        return Expanded(
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 4),
+                            child: GestureDetector(
+                              onTap: () => setModalState(() => selectedVariant = v),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(vertical: 8),
+                                decoration: BoxDecoration(
+                                  color: isSelected ? const Color(0xFFEAB308) : const Color(0xFF0E0E10),
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(color: isSelected ? const Color(0xFFEAB308) : Colors.white24),
+                                ),
+                                child: Center(
+                                  child: Text(
+                                    v,
+                                    style: TextStyle(
+                                      color: isSelected ? Colors.black : Colors.white70,
+                                      fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+                                      fontSize: 11,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                    const SizedBox(height: 24),
+                    ElevatedButton(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFFEAB308),
+                        foregroundColor: Colors.black,
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                      ),
+                      onPressed: () async {
+                        final name = nameController.text.trim();
+                        if (name.isEmpty) return;
+
+                        final setName = setController.text.trim();
+                        final number = numberController.text.trim();
+                        final price = double.tryParse(priceController.text.trim());
+                        final qty = int.tryParse(quantityController.text.trim()) ?? 1;
+
+                        final cardItem = CardItem(
+                          cardId: 'manual-${DateTime.now().millisecondsSinceEpoch}',
+                          name: name,
+                          setName: setName.isNotEmpty ? setName : null,
+                          collectorNumber: number.isNotEmpty ? number : null,
+                          variant: selectedVariant,
+                          localImagePath: 'https://images.tcgdex.net/en/base/base1/4/high.webp',
+                          priceUsd: price,
+                          quantity: qty > 0 ? qty : 1,
+                          scannedAt: DateTime.now().millisecondsSinceEpoch,
+                        );
+
+                        await DatabaseHelper.instance.insertOrUpdateCard(cardItem);
+                        if (!modalCtx.mounted) return;
+                        Navigator.pop(modalCtx);
+                        _loadCards();
+                      },
+                      child: const Text('Add to Cardex', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
   void _showCardDetailModal(CardItem card, String imagePath) {
     showModalBottomSheet(
       context: context,
@@ -103,7 +280,7 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
                   const SizedBox(height: 12),
                   Center(
                     child: SizedBox(
-                      height: 200,
+                      height: 300,
                       child: ClipRRect(
                         borderRadius: BorderRadius.circular(10),
                         child: imagePath.startsWith('/') && File(imagePath).existsSync()
@@ -184,6 +361,13 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: const Color(0xFF000000),
+      floatingActionButton: FloatingActionButton.extended(
+        backgroundColor: const Color(0xFFEAB308),
+        foregroundColor: Colors.black,
+        icon: const Icon(Icons.add),
+        label: const Text('Add Card', style: TextStyle(fontWeight: FontWeight.bold)),
+        onPressed: _openManualAddDialog,
+      ),
       body: SafeArea(
         child: FutureBuilder<List<CardItem>>(
           future: _cardsFuture,
@@ -526,7 +710,7 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
                         sliver: SliverGrid(
                           gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                             crossAxisCount: 2,
-                            childAspectRatio: 0.65,
+                            childAspectRatio: 0.55,
                             crossAxisSpacing: 12,
                             mainAxisSpacing: 12,
                           ),
@@ -554,7 +738,7 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
                                           Expanded(
                                             child: Center(
                                               child: Padding(
-                                                padding: const EdgeInsets.all(12),
+                                                padding: const EdgeInsets.all(4),
                                                 child: ClipRRect(
                                                   borderRadius: BorderRadius.circular(8),
                                                   child: imagePath.startsWith('/') && File(imagePath).existsSync()
@@ -787,7 +971,7 @@ class _PortfolioChartPainter extends CustomPainter {
     canvas.drawPath(fillPath, paintGradient);
     canvas.drawPath(path, paintLine);
 
-    // Draw Scrubbing Indicator
+    // Draw ScrubbingIntent / Scrubbing Indicator
     if (scrubbedIndex != null && scrubbedIndex! < points.length) {
       final p = points[scrubbedIndex!];
       final paintDash = Paint()
