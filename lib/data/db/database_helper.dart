@@ -20,12 +20,15 @@ class DatabaseHelper {
     const dbName = 'cardex.db';
     final path = join(dbPath, dbName);
 
-    return await openDatabase(
+    final db = await openDatabase(
       path,
       version: 2,
       onCreate: _createDB,
       onUpgrade: _onUpgrade,
     );
+
+    await seedDemoCardsIfEmptyWithDb(db);
+    return db;
   }
 
   Future<void> _createDB(Database db, int version) async {
@@ -49,6 +52,94 @@ class DatabaseHelper {
     await db.execute('CREATE INDEX idx_scanned_at ON cards(scanned_at);');
     await db.execute('CREATE INDEX idx_price_usd ON cards(price_usd);');
     await db.execute('CREATE INDEX idx_dex_id ON cards(dex_id);');
+  }
+
+  Future<void> seedDemoCardsIfEmptyWithDb(Database db) async {
+    try {
+      final count = Sqflite.firstIntValue(await db.rawQuery('SELECT COUNT(*) FROM cards')) ?? 0;
+      if (count == 0) {
+        final demoCards = [
+          {
+            'card_id': 'swsh3.5-VMAX',
+            'name': 'Charizard VMAX (Rainbow)',
+            'set_name': 'Champion\'s Path',
+            'collector_number': '074/073',
+            'dex_id': 6,
+            'variant': 'Holofoil',
+            'local_image_path': 'https://images.tcgdex.net/en/swsh/swsh3.5/VMAX/high.webp',
+            'price_usd': 245.50,
+            'quantity': 1,
+            'scanned_at': DateTime.now().millisecondsSinceEpoch - 86400000 * 5,
+          },
+          {
+            'card_id': 'sv3.5-173',
+            'name': 'Pikachu (151 Illustration)',
+            'set_name': 'Scarlet & Violet: 151',
+            'collector_number': '173/165',
+            'dex_id': 25,
+            'variant': 'Secret Rare',
+            'local_image_path': 'https://images.tcgdex.net/en/sv/sv3.5/173/high.webp',
+            'price_usd': 115.00,
+            'quantity': 2,
+            'scanned_at': DateTime.now().millisecondsSinceEpoch - 86400000 * 4,
+          },
+          {
+            'card_id': 'swsh7-215',
+            'name': 'Umbreon VMAX (Alt Art)',
+            'set_name': 'Evolving Skies',
+            'collector_number': '215/203',
+            'dex_id': 197,
+            'variant': 'Alternate Art',
+            'local_image_path': 'https://images.tcgdex.net/en/swsh/swsh7/215/high.webp',
+            'price_usd': 680.00,
+            'quantity': 1,
+            'scanned_at': DateTime.now().millisecondsSinceEpoch - 86400000 * 3,
+          },
+          {
+            'card_id': 'swsh7-218',
+            'name': 'Rayquaza VMAX',
+            'set_name': 'Evolving Skies',
+            'collector_number': '218/203',
+            'dex_id': 384,
+            'variant': 'Secret Rare',
+            'local_image_path': 'https://images.tcgdex.net/en/swsh/swsh7/218/high.webp',
+            'price_usd': 310.00,
+            'quantity': 1,
+            'scanned_at': DateTime.now().millisecondsSinceEpoch - 86400000 * 2,
+          },
+          {
+            'card_id': 'swsh12.5-GG44',
+            'name': 'Mewtwo VSTAR',
+            'set_name': 'Crown Zenith',
+            'collector_number': 'GG44/GG70',
+            'dex_id': 150,
+            'variant': 'Galarian Gallery',
+            'local_image_path': 'https://images.tcgdex.net/en/swsh/swsh12.5/GG44/high.webp',
+            'price_usd': 72.50,
+            'quantity': 1,
+            'scanned_at': DateTime.now().millisecondsSinceEpoch - 86400000 * 1,
+          },
+          {
+            'card_id': 'swsh12-186',
+            'name': 'Lugia V (Alternate Art)',
+            'set_name': 'Silver Tempest',
+            'collector_number': '186/195',
+            'dex_id': 249,
+            'variant': 'Alternate Art',
+            'local_image_path': 'https://images.tcgdex.net/en/swsh/swsh12/186/high.webp',
+            'price_usd': 145.00,
+            'quantity': 1,
+            'scanned_at': DateTime.now().millisecondsSinceEpoch,
+          },
+        ];
+
+        for (final cardMap in demoCards) {
+          try {
+            await db.insert('cards', cardMap, conflictAlgorithm: ConflictAlgorithm.ignore);
+          } catch (_) {}
+        }
+      }
+    } catch (_) {}
   }
 
   Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
