@@ -4,6 +4,6 @@ import 'package:cardex/main.dart';
 void main() {
   testWidgets('Cardex app smoke test', (WidgetTester tester) async {
     await tester.pumpWidget(const CardexApp());
-    expect(find.text('Pokédex Binder'), findsOneWidget);
+    expect(find.text('CARDEX'), findsOneWidget);
   });
 }

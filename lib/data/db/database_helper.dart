@@ -1,5 +1,6 @@
 import 'package:sqflite/sqflite.dart';
 import 'package:path/path.dart';
+import '../api/tcgdex_client.dart';
 import '../../models/card_item.model.dart';
 
 class DatabaseHelper {
@@ -21,7 +22,7 @@ class DatabaseHelper {
 
     return await openDatabase(
       path,
-      version: 1,
+      version: 2,
       onCreate: _createDB,
       onUpgrade: _onUpgrade,
     );
@@ -35,6 +36,7 @@ class DatabaseHelper {
         name TEXT NOT NULL,
         set_name TEXT,
         collector_number TEXT,
+        dex_id INTEGER,
         variant TEXT NOT NULL,
         local_image_path TEXT NOT NULL,
         price_usd REAL,
@@ -46,30 +48,54 @@ class DatabaseHelper {
 
     await db.execute('CREATE INDEX idx_scanned_at ON cards(scanned_at);');
     await db.execute('CREATE INDEX idx_price_usd ON cards(price_usd);');
+    await db.execute('CREATE INDEX idx_dex_id ON cards(dex_id);');
   }
 
   Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
-    // Versioned migration stub
+    if (oldVersion < 2) {
+      await db.execute('ALTER TABLE cards ADD COLUMN dex_id INTEGER;');
+      await db.execute('CREATE INDEX idx_dex_id ON cards(dex_id);');
+    }
   }
 
   Future<int> insertOrUpdateCard(CardItem card) async {
     final db = await database;
-    try {
-      return await db.insert('cards', card.toMap(),
-          conflictAlgorithm: ConflictAlgorithm.replace);
-    } catch (e) {
-      // Handle unique constraint increment if needed or replace
-      rethrow;
+    final existing = await getCardByVariant(card.cardId, card.variant);
+    if (existing != null && existing.id != null) {
+      final newQuantity = existing.quantity + card.quantity;
+      await db.update(
+        'cards',
+        {'quantity': newQuantity},
+        where: 'id = ?',
+        whereArgs: [existing.id],
+      );
+      return existing.id!;
+    } else {
+      return await db.insert('cards', card.toMap());
     }
   }
 
   Future<List<CardItem>> getCards(String orderBy) async {
     final db = await database;
-    String orderQuery = 'scanned_at DESC';
-    if (orderBy == 'oldest') {
-      orderQuery = 'scanned_at ASC';
-    } else if (orderBy == 'highest_value') {
-      orderQuery = 'price_usd DESC NULLS LAST';
+    String orderQuery;
+
+    switch (orderBy) {
+      case 'dex_asc':
+        orderQuery = 'dex_id IS NULL, dex_id ASC, name ASC';
+        break;
+      case 'dex_desc':
+        orderQuery = 'dex_id IS NULL, dex_id DESC, name ASC';
+        break;
+      case 'oldest':
+        orderQuery = 'scanned_at ASC';
+        break;
+      case 'highest_value':
+        orderQuery = 'price_usd IS NULL, price_usd DESC, name ASC';
+        break;
+      case 'newest':
+      default:
+        orderQuery = 'scanned_at DESC';
+        break;
     }
 
     final result = await db.query('cards', orderBy: orderQuery);
@@ -97,5 +123,25 @@ class DatabaseHelper {
       return CardItem.fromMap(result.first);
     }
     return null;
+  }
+
+  Future<void> backfillDexIds(TCGdexClient tcgClient) async {
+    try {
+      final db = await database;
+      final unmapped = await db.query('cards', where: 'dex_id IS NULL');
+      for (final row in unmapped) {
+        final id = row['id'] as int;
+        final cardId = row['card_id'] as String;
+        final detail = await tcgClient.getCardDetail(cardId);
+        if (detail != null && detail['dexId'] is List && (detail['dexId'] as List).isNotEmpty) {
+          final firstDex = (detail['dexId'] as List).first;
+          if (firstDex is int) {
+            await db.update('cards', {'dex_id': firstDex}, where: 'id = ?', whereArgs: [id]);
+          }
+        }
+      }
+    } catch (_) {
+      // Fail silently offline
+    }
   }
 }

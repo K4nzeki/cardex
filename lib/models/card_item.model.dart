@@ -4,6 +4,7 @@ class CardItem {
   final String name;
   final String? setName;
   final String? collectorNumber;
+  final int? dexId;
   final String variant;
   final String localImagePath;
   final double? priceUsd;
@@ -16,6 +17,7 @@ class CardItem {
     required this.name,
     this.setName,
     this.collectorNumber,
+    this.dexId,
     required this.variant,
     required this.localImagePath,
     this.priceUsd,
@@ -30,6 +32,7 @@ class CardItem {
       'name': name,
       'set_name': setName,
       'collector_number': collectorNumber,
+      'dex_id': dexId,
       'variant': variant,
       'local_image_path': localImagePath,
       'price_usd': priceUsd,
@@ -45,6 +48,7 @@ class CardItem {
       name: map['name'] as String,
       setName: map['set_name'] as String?,
       collectorNumber: map['collector_number'] as String?,
+      dexId: map['dex_id'] as int?,
       variant: map['variant'] as String,
       localImagePath: map['local_image_path'] as String,
       priceUsd: map['price_usd'] as double?,
@@ -59,6 +63,7 @@ class CardItem {
     String? name,
     String? setName,
     String? collectorNumber,
+    int? dexId,
     String? variant,
     String? localImagePath,
     double? priceUsd,
@@ -71,6 +76,7 @@ class CardItem {
       name: name ?? this.name,
       setName: setName ?? this.setName,
       collectorNumber: collectorNumber ?? this.collectorNumber,
+      dexId: dexId ?? this.dexId,
       variant: variant ?? this.variant,
       localImagePath: localImagePath ?? this.localImagePath,
       priceUsd: priceUsd ?? this.priceUsd,
