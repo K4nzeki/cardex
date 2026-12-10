@@ -76,10 +76,16 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
         camera,
         ResolutionPreset.high,
         enableAudio: false,
-        imageFormatGroup: Platform.isAndroid ? ImageFormatGroup.yuv420 : ImageFormatGroup.bgra8888,
+        imageFormatGroup: Platform.isAndroid ? ImageFormatGroup.nv21 : ImageFormatGroup.bgra8888,
       );
 
       await _controller!.initialize();
+      // Set auto focus and center focus point if supported
+      try {
+        await _controller!.setFocusMode(FocusMode.auto);
+        await _controller!.setFocusPoint(const Offset(0.5, 0.5));
+      } catch (_) {}
+
       if (mounted) {
         setState(() {
           _isInitialized = true;
@@ -143,7 +149,6 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
     try {
       final inputImage = _inputImageFromCameraImage(image);
       if (inputImage == null) {
-        _isBusy = false;
         return;
       }
 
@@ -173,7 +178,8 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
       } else {
         _lockDetector.reset();
       }
-    } catch (_) {
+    } catch (e) {
+      debugPrint('OCR processing error: $e');
     } finally {
       _isBusy = false;
     }
@@ -201,16 +207,37 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
         break;
     }
 
-    final format = Platform.isAndroid ? InputImageFormat.yuv420 : InputImageFormat.bgra8888;
-    final plane = image.planes.first;
+    final format = Platform.isAndroid ? InputImageFormat.nv21 : InputImageFormat.bgra8888;
+
+    if (Platform.isAndroid && image.planes.length >= 2) {
+      final yPlane = image.planes[0];
+      final uvPlane = image.planes[1];
+
+      final yBytes = yPlane.bytes;
+      final uvBytes = uvPlane.bytes;
+
+      final allBytes = Uint8List(yBytes.length + uvBytes.length);
+      allBytes.setRange(0, yBytes.length, yBytes);
+      allBytes.setRange(yBytes.length, yBytes.length + uvBytes.length, uvBytes);
+
+      return InputImage.fromBytes(
+        bytes: allBytes,
+        metadata: InputImageMetadata(
+          size: Size(image.width.toDouble(), image.height.toDouble()),
+          rotation: rotation,
+          format: format,
+          bytesPerRow: yPlane.bytesPerRow,
+        ),
+      );
+    }
 
     return InputImage.fromBytes(
-      bytes: plane.bytes,
+      bytes: image.planes.first.bytes,
       metadata: InputImageMetadata(
         size: Size(image.width.toDouble(), image.height.toDouble()),
         rotation: rotation,
         format: format,
-        bytesPerRow: plane.bytesPerRow,
+        bytesPerRow: image.planes.first.bytesPerRow,
       ),
     );
   }
@@ -450,10 +477,10 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
                             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                             decoration: BoxDecoration(
                               color: selectedVariant == 'Holofoil'
-                                  ? const Color(0xFFFFD700).withOpacity(0.9)
+                                  ? const Color(0xFFFFD700).withValues(alpha: 0.9)
                                   : selectedVariant == 'Reverse Holo'
-                                      ? const Color(0xFF00E5FF).withOpacity(0.9)
-                                      : const Color(0xFF2196F3).withOpacity(0.9),
+                                      ? const Color(0xFF00E5FF).withValues(alpha: 0.9)
+                                      : const Color(0xFF2196F3).withValues(alpha: 0.9),
                               borderRadius: BorderRadius.circular(4),
                             ),
                             child: Text(
@@ -826,7 +853,7 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
                   width: _isBorderGreen ? 4.0 : 2.5,
                 ),
                 borderRadius: BorderRadius.circular(16),
-                color: Colors.black.withOpacity(0.05),
+                color: Colors.black.withValues(alpha: 0.05),
               ),
             ),
           ),
@@ -844,7 +871,7 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
                       decoration: BoxDecoration(
-                        color: const Color(0xFF17171A).withOpacity(0.9),
+                        color: const Color(0xFF17171A).withValues(alpha: 0.9),
                         borderRadius: BorderRadius.circular(20),
                         border: Border.all(color: const Color(0xFF2A2A30), width: 1.5),
                       ),
@@ -886,7 +913,7 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
                     width: 44,
                     height: 44,
                     decoration: BoxDecoration(
-                      color: _isTorchOn ? const Color(0xFFFFEB3B) : const Color(0xFF17171A).withOpacity(0.9),
+                      color: _isTorchOn ? const Color(0xFFFFEB3B) : const Color(0xFF17171A).withValues(alpha: 0.9),
                       shape: BoxShape.circle,
                       border: Border.all(color: Colors.white24, width: 1.5),
                     ),
@@ -913,7 +940,7 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
                     margin: const EdgeInsets.only(bottom: 12),
                     padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                     decoration: BoxDecoration(
-                      color: const Color(0xFF17171A).withOpacity(0.95),
+                      color: const Color(0xFF17171A).withValues(alpha: 0.95),
                       borderRadius: BorderRadius.circular(8),
                       border: Border.all(color: const Color(0xFFFFEB3B), width: 1.5),
                     ),
@@ -928,7 +955,7 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
                     constraints: const BoxConstraints(minHeight: 44),
                     padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
                     decoration: BoxDecoration(
-                      color: const Color(0xFF17171A).withOpacity(0.9),
+                      color: const Color(0xFF17171A).withValues(alpha: 0.9),
                       borderRadius: BorderRadius.circular(24),
                       border: Border.all(color: Colors.white24, width: 1.5),
                     ),
