@@ -135,7 +135,7 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
     if (_isBusy || _isLocked) return;
 
     final now = DateTime.now();
-    if (now.difference(_lastScanTime).inMilliseconds < 280) return; // Throttle OCR to ~280ms
+    if (now.difference(_lastScanTime).inMilliseconds < 250) return; // Throttle OCR to ~250ms
     _lastScanTime = now;
     _isBusy = true;
 
@@ -147,24 +147,15 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
       }
 
       final recognizedText = await _textRecognizer.processImage(inputImage);
-      final List<String> filteredLines = [];
-
-      final imgWidth = image.width.toDouble();
-      final imgHeight = image.height.toDouble();
+      final List<String> lines = [];
 
       for (final block in recognizedText.blocks) {
-        final box = block.boundingBox;
-        // Viewfinder region check: only accept text blocks inside central 80% area
-        final cX = box.center.dx;
-        final cY = box.center.dy;
-        if (cX >= imgWidth * 0.1 && cX <= imgWidth * 0.9 && cY >= imgHeight * 0.1 && cY <= imgHeight * 0.9) {
-          for (final line in block.lines) {
-            filteredLines.add(line.text);
-          }
+        for (final line in block.lines) {
+          lines.add(line.text);
         }
       }
 
-      final parsed = CardTextParser.parse(filteredLines);
+      final parsed = CardTextParser.parse(lines);
 
       if (parsed.isValid) {
         final lockTriggered = _lockDetector.processFrame(parsed);
@@ -187,17 +178,35 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
     final camera = _controller!.description;
     final sensorOrientation = camera.sensorOrientation;
 
-    InputImageRotation? rotation = InputImageRotationValue.fromRawValue(sensorOrientation);
-    rotation ??= InputImageRotation.rotation0deg;
-
-    final format = InputImageFormatValue.fromRawValue(image.format.raw);
-    if (format == null) return null;
-
-    final WriteBuffer allBytes = WriteBuffer();
-    for (final Plane plane in image.planes) {
-      allBytes.putUint8List(plane.bytes);
+    InputImageRotation rotation = InputImageRotation.rotation0deg;
+    switch (sensorOrientation) {
+      case 90:
+        rotation = InputImageRotation.rotation90deg;
+        break;
+      case 180:
+        rotation = InputImageRotation.rotation180deg;
+        break;
+      case 270:
+        rotation = InputImageRotation.rotation270deg;
+        break;
+      case 0:
+      default:
+        rotation = InputImageRotation.rotation0deg;
+        break;
     }
-    final bytes = allBytes.done().buffer.asUint8List();
+
+    final format = Platform.isAndroid ? InputImageFormat.nv21 : InputImageFormat.bgra8888;
+
+    int totalLength = 0;
+    for (final Plane plane in image.planes) {
+      totalLength += plane.bytes.length;
+    }
+    final bytes = Uint8List(totalLength);
+    int offset = 0;
+    for (final Plane plane in image.planes) {
+      bytes.setRange(offset, offset + plane.bytes.length, plane.bytes);
+      offset += plane.bytes.length;
+    }
 
     return InputImage.fromBytes(
       bytes: bytes,
@@ -246,7 +255,6 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
     } else {
       results = await _tcgClient.searchCards(cardName);
       if (results.isNotEmpty) {
-        // Filter by localId/collector number if matching
         final exactMatch = results.firstWhere(
           (c) => c['localId']?.toString().toLowerCase() == collectorNo.toLowerCase(),
           orElse: () => null,
@@ -312,7 +320,7 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
                     final imageUrl = item['image'];
                     return ListTile(
                       leading: imageUrl != null
-                          ? Image.network('$imageUrl/low.webp', width: 40, errorBuilder: (ctx, err, stack) => const Icon(Icons.style, color: Colors.white54))
+                          ? Image.network('$imageUrl/low.webp', width: 40, errorBuilder: (c, e, s) => const Icon(Icons.style, color: Colors.white54))
                           : const Icon(Icons.style, color: Colors.white54),
                       title: Text(name, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
                       subtitle: Text('No. $localId', style: const TextStyle(color: Colors.white70)),
@@ -336,7 +344,6 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
 
   Future<void> _openConfirmSheet(Map<String, dynamic> cardData) async {
     final cardId = cardData['id'] ?? 'unknown';
-    // Fetch detailed info to get prices and dexId
     final cardDetail = await _tcgClient.getCardDetail(cardId) ?? cardData;
 
     if (!mounted) return;
@@ -402,29 +409,65 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
                   ),
                   const SizedBox(height: 12),
 
-                  // Image Preview
+                  // Image Preview with Finish Badge Overlay
                   if (rawImageUrl != null)
-                    Container(
-                      height: 180,
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF0E0E10),
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(color: const Color(0xFF2A2A30), width: 1.5),
-                      ),
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(6),
-                        child: Image.network(
-                          '$rawImageUrl/high.webp',
-                          fit: BoxFit.contain,
-                          errorBuilder: (ctx, err, stack) => Image.network(
-                            '$rawImageUrl/high.png',
-                            fit: BoxFit.contain,
-                            errorBuilder: (c, e, s) => const Center(
-                              child: Icon(Icons.broken_image, color: Colors.white38, size: 40),
+                    Stack(
+                      children: [
+                        Container(
+                          height: 180,
+                          width: double.infinity,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF0E0E10),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(
+                              color: selectedVariant == 'Holofoil'
+                                  ? const Color(0xFFFFD700)
+                                  : selectedVariant == 'Reverse Holo'
+                                      ? const Color(0xFF00E5FF)
+                                      : const Color(0xFF2A2A30),
+                              width: 2.0,
+                            ),
+                          ),
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(6),
+                            child: Image.network(
+                              '$rawImageUrl/high.webp',
+                              fit: BoxFit.contain,
+                              errorBuilder: (ctx, err, stack) => Image.network(
+                                '$rawImageUrl/high.png',
+                                fit: BoxFit.contain,
+                                errorBuilder: (c, e, s) => const Center(
+                                  child: Icon(Icons.broken_image, color: Colors.white38, size: 40),
+                                ),
+                              ),
                             ),
                           ),
                         ),
-                      ),
+                        Positioned(
+                          top: 8,
+                          right: 8,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: selectedVariant == 'Holofoil'
+                                  ? const Color(0xFFFFD700).withOpacity(0.9)
+                                  : selectedVariant == 'Reverse Holo'
+                                      ? const Color(0xFF00E5FF).withOpacity(0.9)
+                                      : const Color(0xFF2196F3).withOpacity(0.9),
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                            child: Text(
+                              selectedVariant.toUpperCase(),
+                              style: TextStyle(
+                                color: selectedVariant == 'Normal' ? Colors.white : Colors.black,
+                                fontWeight: FontWeight.bold,
+                                fontSize: 10,
+                                letterSpacing: 0.8,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   const SizedBox(height: 12),
 
@@ -521,7 +564,6 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
                               return;
                             }
 
-                            // Download official artwork
                             final localRelPath = await _downloadOfficialImage(cardId, rawImageUrl);
                             if (localRelPath == null) {
                               if (sheetCtx.mounted) {
@@ -620,7 +662,6 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
     try {
       final cleanUrl = imageUrl.endsWith('/') ? imageUrl.substring(0, imageUrl.length - 1) : imageUrl;
 
-      // 1. Try high.webp
       final webpUrl = '$cleanUrl/high.webp';
       var response = await http.get(Uri.parse(webpUrl)).timeout(const Duration(seconds: 10));
       if (response.statusCode == 200 && response.bodyBytes.isNotEmpty) {
@@ -632,7 +673,6 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
         return relPath;
       }
 
-      // 2. Fallback to high.png
       final pngUrl = '$cleanUrl/high.png';
       response = await http.get(Uri.parse(pngUrl)).timeout(const Duration(seconds: 10));
       if (response.statusCode == 200 && response.bodyBytes.isNotEmpty) {
@@ -776,10 +816,8 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
       body: Stack(
         fit: StackFit.expand,
         children: [
-          // Camera Preview
           CameraPreview(_controller!),
 
-          // Viewfinder Overlay
           Center(
             child: AnimatedContainer(
               duration: const Duration(milliseconds: 120),
@@ -796,7 +834,6 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
             ),
           ),
 
-          // Status & Control Bar Top
           Positioned(
             top: 48,
             left: 16,
@@ -804,7 +841,6 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                // Status pill
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
                   decoration: BoxDecoration(
@@ -832,7 +868,6 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
                   ),
                 ),
 
-                // Torch toggle button
                 _ScaleButton(
                   onTap: _toggleTorch,
                   child: Container(
@@ -854,7 +889,6 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
             ),
           ),
 
-          // Bottom Bar (Search manually button)
           Positioned(
             bottom: 30,
             left: 0,
