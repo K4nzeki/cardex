@@ -1,5 +1,10 @@
+import 'dart:io';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:path_provider/path_provider.dart';
+import '../../data/db/database_helper.dart';
+import '../../models/card_item.model.dart';
+import '../../main.dart';
 
 class PortfolioScreen extends StatefulWidget {
   const PortfolioScreen({super.key});
@@ -12,460 +17,499 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
   String _selectedTimeframe = '1M';
   String _selectedSetFilter = 'All Sets';
   int? _scrubbedIndex;
+  Directory? _documentsDir;
+  Future<List<CardItem>> _cardsFuture = Future.value([]);
 
   final List<String> _timeframes = ['1W', '1M', '3M', '1Y', 'ALL'];
-  final List<String> _setFilters = ['All Sets', 'Base Set', 'Evolving Skies', 'Team Up', '151', 'Celebrations'];
 
   final List<Map<String, dynamic>> _chartData = [
-    {'date': 'Oct 1', 'value': 5200.0},
-    {'date': 'Oct 8', 'value': 5350.0},
-    {'date': 'Oct 15', 'value': 5310.0},
-    {'date': 'Oct 22', 'value': 5500.0},
-    {'date': 'Oct 29', 'value': 5680.0},
-    {'date': 'Nov 5', 'value': 5820.0},
-    {'date': 'Nov 12', 'value': 5790.0},
-    {'date': 'Nov 19', 'value': 6010.0},
-    {'date': 'Nov 26', 'value': 6152.91},
-  ];
-
-  final List<Map<String, dynamic>> _collectionCards = [
-    {
-      'name': 'Charizard VMAX (Rainbow)',
-      'set': 'Champion\'s Path',
-      'number': '074/073',
-      'price': 245.50,
-      'variant': 'Holofoil',
-      'image': 'https://images.tcgdex.net/en/swsh/swsh3.5/VMAX/high.webp',
-    },
-    {
-      'name': 'Pikachu (151 Illustration)',
-      'set': 'Scarlet & Violet: 151',
-      'number': '173/165',
-      'price': 115.00,
-      'variant': 'Secret Rare',
-      'image': 'https://images.tcgdex.net/en/sv/sv3.5/173/high.webp',
-    },
-    {
-      'name': 'Umbreon VMAX (Alt Art)',
-      'set': 'Evolving Skies',
-      'number': '215/203',
-      'price': 680.00,
-      'variant': 'Alternate Art',
-      'image': 'https://images.tcgdex.net/en/swsh/swsh7/215/high.webp',
-    },
-    {
-      'name': 'Rayquaza VMAX',
-      'set': 'Evolving Skies',
-      'number': '218/203',
-      'price': 310.00,
-      'variant': 'Secret Rare',
-      'image': 'https://images.tcgdex.net/en/swsh/swsh7/218/high.webp',
-    },
-    {
-      'name': 'Mewtwo VSTAR',
-      'set': 'Crown Zenith',
-      'number': 'GG44/GG70',
-      'price': 72.50,
-      'variant': 'Galarian Gallery',
-      'image': 'https://images.tcgdex.net/en/swsh/swsh12.5/GG44/high.webp',
-    },
-    {
-      'name': 'Giratina V',
-      'set': 'Lost Origin',
-      'number': '186/196',
-      'price': 295.00,
-      'variant': 'Alternate Art',
-      'image': 'https://images.tcgdex.net/en/swsh/swsh11/186/high.webp',
-    },
+    {'date': 'Oct 1', 'value': 10.0},
+    {'date': 'Oct 8', 'value': 25.0},
+    {'date': 'Oct 15', 'value': 45.0},
+    {'date': 'Oct 22', 'value': 80.0},
+    {'date': 'Oct 29', 'value': 120.0},
+    {'date': 'Nov 5', 'value': 180.0},
+    {'date': 'Nov 12', 'value': 240.0},
+    {'date': 'Nov 19', 'value': 350.0},
+    {'date': 'Nov 26', 'value': 500.0},
   ];
 
   @override
-  Widget build(BuildContext context) {
-    final activePoint = _scrubbedIndex != null ? _chartData[_scrubbedIndex!] : _chartData.last;
-    final displayValue = (activePoint['value'] as double);
-    final displayDate = activePoint['date'] as String;
+  void initState() {
+    super.initState();
+    _initDocDir();
+    _loadCards();
+  }
 
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _loadCards();
+  }
+
+  Future<void> _initDocDir() async {
+    final dir = await getApplicationDocumentsDirectory();
+    if (mounted) {
+      setState(() => _documentsDir = dir);
+    }
+  }
+
+  void _loadCards() {
+    setState(() {
+      _cardsFuture = DatabaseHelper.instance.getCards('newest').catchError((_) => <CardItem>[]);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: const Color(0xFF000000),
       body: SafeArea(
-        child: CustomScrollView(
-          slivers: [
-            // Header: Total Portfolio Value & Return Badge
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 20, 16, 12),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Column(
+        child: FutureBuilder<List<CardItem>>(
+          future: _cardsFuture,
+          builder: (context, snapshot) {
+            if (snapshot.connectionState == ConnectionState.waiting && _documentsDir == null) {
+              return const Center(child: CircularProgressIndicator(color: Color(0xFFEAB308)));
+            }
+
+            final cards = snapshot.data ?? [];
+            final totalValue = cards.fold<double>(0.0, (sum, c) => sum + ((c.priceUsd ?? 0.0) * c.quantity));
+            final totalOwned = cards.fold<int>(0, (sum, c) => sum + c.quantity);
+            final uniqueCount = cards.length;
+            final setsCount = cards.map((c) => c.setName).where((s) => s != null && s.isNotEmpty).toSet().length;
+
+            CardItem? mostValuable;
+            if (cards.isNotEmpty) {
+              mostValuable = cards.reduce((curr, next) => (curr.priceUsd ?? 0.0) > (next.priceUsd ?? 0.0) ? curr : next);
+            }
+
+            // Extract available sets for filter chips
+            final setNames = <String>['All Sets', ...cards.map((c) => c.setName ?? 'Unknown Set').where((s) => s.isNotEmpty).toSet()];
+            final filteredCards = _selectedSetFilter == 'All Sets'
+                ? cards
+                : cards.where((c) => (c.setName ?? 'Unknown Set') == _selectedSetFilter).toList();
+
+            final activePoint = _scrubbedIndex != null ? _chartData[_scrubbedIndex!] : _chartData.last;
+            final displayDate = activePoint['date'] as String;
+
+            return CustomScrollView(
+              slivers: [
+                // Header: Total Portfolio Value & Return Badge
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 20, 16, 12),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Text(
-                          'PORTFOLIO VALUE',
-                          style: TextStyle(
-                            color: Colors.white54,
-                            fontSize: 11,
-                            fontWeight: FontWeight.bold,
-                            letterSpacing: 1.5,
-                          ),
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'PORTFOLIO VALUE',
+                              style: TextStyle(
+                                color: Colors.white54,
+                                fontSize: 11,
+                                fontWeight: FontWeight.bold,
+                                letterSpacing: 1.5,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              '\$${totalValue.toStringAsFixed(2)}',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 32,
+                                fontWeight: FontWeight.w900,
+                                fontFamily: 'monospace',
+                              ),
+                            ),
+                          ],
                         ),
-                        const SizedBox(height: 6),
-                        Text(
-                          '\$${displayValue.toStringAsFixed(2)}',
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 32,
-                            fontWeight: FontWeight.w900,
-                            fontFamily: 'monospace',
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF22C55E).withValues(alpha: 0.15),
+                            borderRadius: BorderRadius.circular(20),
+                            border: Border.all(color: const Color(0xFF22C55E), width: 1.0),
+                          ),
+                          child: const Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.arrow_upward, color: Color(0xFF22C55E), size: 14),
+                              SizedBox(width: 4),
+                              Text(
+                                r'Verified Collection',
+                                style: TextStyle(
+                                  color: Color(0xFF22C55E),
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       ],
                     ),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF22C55E).withValues(alpha: 0.15),
-                        borderRadius: BorderRadius.circular(20),
-                        border: Border.all(color: const Color(0xFF22C55E), width: 1.0),
-                      ),
-                      child: const Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(Icons.arrow_upward, color: Color(0xFF22C55E), size: 14),
-                          SizedBox(width: 4),
-                          Text(
-                            '+18.4% (+\$958.20)',
-                            style: TextStyle(
-                              color: Color(0xFF22C55E),
-                              fontWeight: FontWeight.bold,
-                              fontSize: 12,
-                              fontFamily: 'monospace',
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-
-            // Two-Row 3-Column Summary Stat Grid
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                child: Container(
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF1C1C1E),
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(color: const Color(0xFF242426), width: 1.5),
-                  ),
-                  child: Column(
-                    children: [
-                      // Top Row: RAW, GRADED, SEALED
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceAround,
-                        children: [
-                          _buildStatItem('RAW', '142', Colors.white),
-                          _buildDivider(),
-                          _buildStatItem('GRADED', '28', const Color(0xFFEAB308)),
-                          _buildDivider(),
-                          _buildStatItem('SEALED', '4', Colors.white70),
-                        ],
-                      ),
-                      const Padding(
-                        padding: EdgeInsets.symmetric(vertical: 10),
-                        child: Divider(color: Color(0xFF242426), height: 1),
-                      ),
-                      // Bottom Row: CARDS, SETS, TODAY
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceAround,
-                        children: [
-                          _buildStatItem('CARDS', '170', Colors.white),
-                          _buildDivider(),
-                          _buildStatItem('SETS', '12', Colors.white),
-                          _buildDivider(),
-                          _buildStatItem('TODAY', '+\$142.50', const Color(0xFF22C55E)),
-                        ],
-                      ),
-                    ],
                   ),
                 ),
-              ),
-            ),
 
-            // Interactive Price History Chart Section
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Container(
-                  padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF1C1C1E),
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(color: const Color(0xFF242426), width: 1.5),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text(
-                            displayDate,
-                            style: const TextStyle(color: Colors.white54, fontSize: 12, fontFamily: 'monospace'),
-                          ),
-                          // Timeframe Selector Tabs
-                          Container(
-                            padding: const EdgeInsets.all(3),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFF242426),
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            child: Row(
-                              children: _timeframes.map((tf) {
-                                final isSelected = _selectedTimeframe == tf;
-                                return GestureDetector(
-                                  onTap: () => setState(() => _selectedTimeframe = tf),
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                                    decoration: BoxDecoration(
-                                      color: isSelected ? const Color(0xFFEAB308) : Colors.transparent,
-                                      borderRadius: BorderRadius.circular(8),
-                                    ),
-                                    child: Text(
-                                      tf,
-                                      style: TextStyle(
-                                        color: isSelected ? Colors.black : Colors.white70,
-                                        fontWeight: FontWeight.bold,
-                                        fontSize: 11,
-                                      ),
-                                    ),
-                                  ),
-                                );
-                              }).toList(),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 16),
-                      // Interactive Chart Painter
-                      SizedBox(
-                        height: 180,
-                        child: LayoutBuilder(
-                          builder: (context, constraints) {
-                            return GestureDetector(
-                              onPanUpdate: (details) {
-                                final box = context.findRenderObject() as RenderBox?;
-                                if (box == null) return;
-                                final localPos = box.globalToLocal(details.globalPosition);
-                                final x = localPos.dx.clamp(0.0, constraints.maxWidth);
-                                final index = ((x / constraints.maxWidth) * (_chartData.length - 1)).round().clamp(0, _chartData.length - 1);
-                                setState(() => _scrubbedIndex = index);
-                              },
-                              onPanEnd: (_) => setState(() => _scrubbedIndex = null),
-                              onTapDown: (details) {
-                                final x = details.localPosition.dx.clamp(0.0, constraints.maxWidth);
-                                final index = ((x / constraints.maxWidth) * (_chartData.length - 1)).round().clamp(0, _chartData.length - 1);
-                                setState(() => _scrubbedIndex = index);
-                              },
-                              onTapUp: (_) => setState(() => _scrubbedIndex = null),
-                              child: CustomPaint(
-                                size: Size(constraints.maxWidth, 180),
-                                painter: _PortfolioChartPainter(
-                                  data: _chartData,
-                                  scrubbedIndex: _scrubbedIndex,
-                                ),
-                              ),
-                            );
-                          },
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-
-            // Highlights Row (Most Valuable & Trending Up)
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: _buildHighlightCard(
-                        title: 'MOST VALUABLE',
-                        name: 'Charizard VMAX',
-                        price: '\$245.50',
-                        image: 'https://images.tcgdex.net/en/swsh/swsh3.5/VMAX/high.webp',
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: _buildHighlightCard(
-                        title: 'TRENDING UP',
-                        name: 'Umbreon VMAX',
-                        price: '\$680.00',
-                        badgeText: '+18.4%',
-                        image: 'https://images.tcgdex.net/en/swsh/swsh7/215/high.webp',
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-
-            // Set Filter Chips Horizontal Scroll
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 14),
-                child: SizedBox(
-                  height: 40,
-                  child: ListView.builder(
-                    scrollDirection: Axis.horizontal,
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    itemCount: _setFilters.length,
-                    itemBuilder: (context, index) {
-                      final filter = _setFilters[index];
-                      final isSelected = _selectedSetFilter == filter;
-                      return Padding(
-                        padding: const EdgeInsets.only(right: 8),
-                        child: GestureDetector(
-                          onTap: () => setState(() => _selectedSetFilter = filter),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                            decoration: BoxDecoration(
-                              color: isSelected ? const Color(0xFFEAB308) : const Color(0xFF1C1C1E),
-                              borderRadius: BorderRadius.circular(20),
-                              border: Border.all(
-                                color: isSelected ? const Color(0xFFEAB308) : const Color(0xFF242426),
-                                width: 1.5,
-                              ),
-                            ),
-                            child: Text(
-                              filter,
-                              style: TextStyle(
-                                color: isSelected ? Colors.black : Colors.white70,
-                                fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-                                fontSize: 13,
-                              ),
-                            ),
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-                ),
-              ),
-            ),
-
-            // 2-Column Card Grid
-            SliverPadding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              sliver: SliverGrid(
-                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: 2,
-                  childAspectRatio: 0.65,
-                  crossAxisSpacing: 12,
-                  mainAxisSpacing: 12,
-                ),
-                delegate: SliverChildBuilderDelegate(
-                  (context, index) {
-                    final card = _collectionCards[index];
-                    return Container(
+                // Two-Row 3-Column Summary Stat Grid
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                    child: Container(
+                      padding: const EdgeInsets.all(14),
                       decoration: BoxDecoration(
                         color: const Color(0xFF1C1C1E),
                         borderRadius: BorderRadius.circular(16),
                         border: Border.all(color: const Color(0xFF242426), width: 1.5),
                       ),
                       child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          Expanded(
-                            child: Stack(
-                              children: [
-                                Center(
-                                  child: Padding(
-                                    padding: const EdgeInsets.all(12),
-                                    child: ClipRRect(
-                                      borderRadius: BorderRadius.circular(8),
-                                      child: Image.network(
-                                        card['image'] as String,
-                                        fit: BoxFit.contain,
-                                        errorBuilder: (c, e, s) => const Icon(Icons.style, color: Colors.white38, size: 40),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                                Positioned(
-                                  top: 8,
-                                  right: 8,
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-                                    decoration: BoxDecoration(
-                                      color: const Color(0xFF000000).withValues(alpha: 0.8),
-                                      borderRadius: BorderRadius.circular(6),
-                                      border: Border.all(color: const Color(0xFF242426)),
-                                    ),
-                                    child: Text(
-                                      card['variant'] as String,
-                                      style: const TextStyle(
-                                        color: Color(0xFFEAB308),
-                                        fontSize: 9,
-                                        fontWeight: FontWeight.bold,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceAround,
+                            children: [
+                              _buildStatItem('UNIQUE', '$uniqueCount', Colors.white),
+                              _buildDivider(),
+                              _buildStatItem('TOTAL', '$totalOwned', const Color(0xFFEAB308)),
+                              _buildDivider(),
+                              _buildStatItem('SETS', '$setsCount', Colors.white70),
+                            ],
                           ),
-                          Padding(
-                            padding: const EdgeInsets.all(12),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  card['name'] as String,
-                                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
+                          const Padding(
+                            padding: EdgeInsets.symmetric(vertical: 10),
+                            child: Divider(color: Color(0xFF242426), height: 1),
+                          ),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceAround,
+                            children: [
+                              _buildStatItem('VALUATION', '\$${totalValue.toStringAsFixed(2)}', const Color(0xFF22C55E)),
+                              _buildDivider(),
+                              _buildStatItem('STATUS', cards.isEmpty ? 'EMPTY' : 'ACTIVE', Color(0xFFEAB308)),
+                              _buildDivider(),
+                              _buildStatItem('SYNCED', 'TCGdex', Colors.white54),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+
+                // Interactive Price History Chart Section
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Container(
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF1C1C1E),
+                        borderRadius: BorderRadius.circular(20),
+                        border: Border.all(color: const Color(0xFF242426), width: 1.5),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text(
+                                displayDate,
+                                style: const TextStyle(color: Colors.white54, fontSize: 12, fontFamily: 'monospace'),
+                              ),
+                              Container(
+                                padding: const EdgeInsets.all(3),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFF242426),
+                                  borderRadius: BorderRadius.circular(10),
                                 ),
-                                const SizedBox(height: 4),
-                                Row(
-                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                  children: [
-                                    Text(
-                                      card['number'] as String,
-                                      style: const TextStyle(color: Colors.white54, fontSize: 11, fontFamily: 'monospace'),
-                                    ),
-                                    Text(
-                                      '\$${(card['price'] as double).toStringAsFixed(2)}',
-                                      style: const TextStyle(
-                                        color: Color(0xFF22C55E),
-                                        fontWeight: FontWeight.bold,
-                                        fontSize: 13,
-                                        fontFamily: 'monospace',
+                                child: Row(
+                                  children: _timeframes.map((tf) {
+                                    final isSelected = _selectedTimeframe == tf;
+                                    return GestureDetector(
+                                      onTap: () => setState(() => _selectedTimeframe = tf),
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                        decoration: BoxDecoration(
+                                          color: isSelected ? const Color(0xFFEAB308) : Colors.transparent,
+                                          borderRadius: BorderRadius.circular(8),
+                                        ),
+                                        child: Text(
+                                          tf,
+                                          style: TextStyle(
+                                            color: isSelected ? Colors.black : Colors.white70,
+                                            fontWeight: FontWeight.bold,
+                                            fontSize: 11,
+                                          ),
+                                        ),
                                       ),
-                                    ),
-                                  ],
+                                    );
+                                  }).toList(),
                                 ),
-                              ],
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 16),
+                          SizedBox(
+                            height: 180,
+                            child: LayoutBuilder(
+                              builder: (context, constraints) {
+                                return GestureDetector(
+                                  onPanUpdate: (details) {
+                                    final box = context.findRenderObject() as RenderBox?;
+                                    if (box == null) return;
+                                    final localPos = box.globalToLocal(details.globalPosition);
+                                    final x = localPos.dx.clamp(0.0, constraints.maxWidth);
+                                    final index = ((x / constraints.maxWidth) * (_chartData.length - 1)).round().clamp(0, _chartData.length - 1);
+                                    setState(() => _scrubbedIndex = index);
+                                  },
+                                  onPanEnd: (_) => setState(() => _scrubbedIndex = null),
+                                  onTapDown: (details) {
+                                    final x = details.localPosition.dx.clamp(0.0, constraints.maxWidth);
+                                    final index = ((x / constraints.maxWidth) * (_chartData.length - 1)).round().clamp(0, _chartData.length - 1);
+                                    setState(() => _scrubbedIndex = index);
+                                  },
+                                  onTapUp: (_) => setState(() => _scrubbedIndex = null),
+                                  child: CustomPaint(
+                                    size: Size(constraints.maxWidth, 180),
+                                    painter: _PortfolioChartPainter(
+                                      data: _chartData,
+                                      scrubbedIndex: _scrubbedIndex,
+                                    ),
+                                  ),
+                                );
+                              },
                             ),
                           ),
                         ],
                       ),
-                    );
-                  },
-                  childCount: _collectionCards.length,
+                    ),
+                  ),
                 ),
-              ),
-            ),
-            const SliverToBoxAdapter(child: SizedBox(height: 30)),
-          ],
+
+                // Highlights Row (Most Valuable Card in Collection)
+                if (mostValuable != null)
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: _buildHighlightCard(
+                              title: 'MOST VALUABLE',
+                              name: mostValuable.name,
+                              price: '\$${mostValuable.priceUsd?.toStringAsFixed(2) ?? '0.00'}',
+                              imagePath: mostValuable.localImagePath,
+                              documentsDir: _documentsDir,
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: _buildHighlightCard(
+                              title: 'TOTAL SCANNED',
+                              name: '${cards.length} Unique Cards',
+                              price: '$totalOwned Total Owned',
+                              badgeText: 'Active',
+                              imagePath: cards.first.localImagePath,
+                              documentsDir: _documentsDir,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+
+                // Set Filter Chips Horizontal Scroll
+                if (cards.isNotEmpty)
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      child: SizedBox(
+                        height: 40,
+                        child: ListView.builder(
+                          scrollDirection: Axis.horizontal,
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                          itemCount: setNames.length,
+                          itemBuilder: (context, index) {
+                            final filter = setNames[index];
+                            final isSelected = _selectedSetFilter == filter;
+                            return Padding(
+                              padding: const EdgeInsets.only(right: 8),
+                              child: GestureDetector(
+                                onTap: () => setState(() => _selectedSetFilter = filter),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                                  decoration: BoxDecoration(
+                                    color: isSelected ? const Color(0xFFEAB308) : const Color(0xFF1C1C1E),
+                                    borderRadius: BorderRadius.circular(20),
+                                    border: Border.all(
+                                      color: isSelected ? const Color(0xFFEAB308) : const Color(0xFF242426),
+                                      width: 1.5,
+                                    ),
+                                  ),
+                                  child: Text(
+                                    filter,
+                                    style: TextStyle(
+                                      color: isSelected ? Colors.black : Colors.white70,
+                                      fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+                                      fontSize: 13,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                    ),
+                  ),
+
+                // 2-Column Card Grid (ONLY User's Scanned Cards)
+                cards.isEmpty
+                    ? SliverFillRemaining(
+                        child: Center(
+                          child: Padding(
+                            padding: const EdgeInsets.all(24.0),
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                const Icon(Icons.style_outlined, color: Colors.white38, size: 64),
+                                const SizedBox(height: 16),
+                                const Text(
+                                  'No Scanned Cards Yet',
+                                  style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
+                                ),
+                                const SizedBox(height: 8),
+                                const Text(
+                                  'Use the continuous scanner to scan and track your trading card collection.',
+                                  style: TextStyle(color: Colors.white70, fontSize: 14),
+                                  textAlign: TextAlign.center,
+                                ),
+                                const SizedBox(height: 20),
+                                ElevatedButton(
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: const Color(0xFFEAB308),
+                                    foregroundColor: Colors.black,
+                                    padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+                                  ),
+                                  onPressed: () => MainShell.navigateToTab(context, 1),
+                                  child: const Text('Start Scanning', style: TextStyle(fontWeight: FontWeight.bold)),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      )
+                    : SliverPadding(
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        sliver: SliverGrid(
+                          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                            crossAxisCount: 2,
+                            childAspectRatio: 0.65,
+                            crossAxisSpacing: 12,
+                            mainAxisSpacing: 12,
+                          ),
+                          delegate: SliverChildBuilderDelegate(
+                            (context, index) {
+                              final card = filteredCards[index];
+                              String imagePath = card.localImagePath;
+                              if (_documentsDir != null && !imagePath.startsWith('/') && !imagePath.startsWith('http')) {
+                                imagePath = '${_documentsDir!.path}/$imagePath';
+                              }
+
+                              return Container(
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFF1C1C1E),
+                                  borderRadius: BorderRadius.circular(16),
+                                  border: Border.all(color: const Color(0xFF242426), width: 1.5),
+                                ),
+                                child: Stack(
+                                  children: [
+                                    Column(
+                                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                                      children: [
+                                        Expanded(
+                                          child: Center(
+                                            child: Padding(
+                                              padding: const EdgeInsets.all(12),
+                                              child: ClipRRect(
+                                                borderRadius: BorderRadius.circular(8),
+                                                child: imagePath.startsWith('/') && File(imagePath).existsSync()
+                                                    ? Image.file(File(imagePath), fit: BoxFit.cover)
+                                                    : imagePath.startsWith('http')
+                                                        ? Image.network(imagePath, fit: BoxFit.cover, errorBuilder: (c, e, s) => const Icon(Icons.style, color: Colors.white38, size: 40))
+                                                        : const Icon(Icons.style, color: Colors.white38, size: 40),
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                        Padding(
+                                          padding: const EdgeInsets.all(12),
+                                          child: Column(
+                                            crossAxisAlignment: CrossAxisAlignment.start,
+                                            children: [
+                                              Text(
+                                                card.name,
+                                                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13),
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                              ),
+                                              const SizedBox(height: 4),
+                                              Row(
+                                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                                children: [
+                                                  Text(
+                                                    card.collectorNumber != null ? 'No. ${card.collectorNumber}' : (card.setName ?? 'Card'),
+                                                    style: const TextStyle(color: Colors.white54, fontSize: 11, fontFamily: 'monospace'),
+                                                    maxLines: 1,
+                                                    overflow: TextOverflow.ellipsis,
+                                                  ),
+                                                  Text(
+                                                    '\$${card.priceUsd?.toStringAsFixed(2) ?? '0.00'}',
+                                                    style: const TextStyle(
+                                                      color: Color(0xFF22C55E),
+                                                      fontWeight: FontWeight.bold,
+                                                      fontSize: 13,
+                                                      fontFamily: 'monospace',
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    if (card.quantity > 1)
+                                      Positioned(
+                                        top: 8,
+                                        right: 8,
+                                        child: Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                          decoration: BoxDecoration(
+                                            color: const Color(0xFFEAB308),
+                                            borderRadius: BorderRadius.circular(10),
+                                          ),
+                                          child: Text(
+                                            'x${card.quantity}',
+                                            style: const TextStyle(color: Colors.black, fontWeight: FontWeight.bold, fontSize: 11),
+                                          ),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              );
+                            },
+                            childCount: filteredCards.length,
+                          ),
+                        ),
+                      ),
+                const SliverToBoxAdapter(child: SizedBox(height: 30)),
+              ],
+            );
+          },
         ),
       ),
     );
@@ -496,7 +540,12 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
     return Container(width: 1, height: 28, color: const Color(0xFF242426));
   }
 
-  Widget _buildHighlightCard({required String title, required String name, required String price, String? badgeText, required String image}) {
+  Widget _buildHighlightCard({required String title, required String name, required String price, String? badgeText, required String imagePath, Directory? documentsDir}) {
+    String resolvedPath = imagePath;
+    if (documentsDir != null && !resolvedPath.startsWith('/') && !resolvedPath.startsWith('http')) {
+      resolvedPath = '${documentsDir.path}/$resolvedPath';
+    }
+
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
@@ -511,7 +560,11 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
             child: SizedBox(
               width: 36,
               height: 50,
-              child: Image.network(image, fit: BoxFit.cover, errorBuilder: (c, e, s) => const Icon(Icons.style, color: Colors.white38)),
+              child: resolvedPath.startsWith('/') && File(resolvedPath).existsSync()
+                  ? Image.file(File(resolvedPath), fit: BoxFit.cover)
+                  : resolvedPath.startsWith('http')
+                      ? Image.network(resolvedPath, fit: BoxFit.cover, errorBuilder: (c, e, s) => const Icon(Icons.style, color: Colors.white38))
+                      : const Icon(Icons.style, color: Colors.white38),
             ),
           ),
           const SizedBox(width: 10),
@@ -619,10 +672,8 @@ class _PortfolioChartPainter extends CustomPainter {
         ..color = const Color(0xFFEAB308)
         ..strokeWidth = 1.5;
 
-      // Draw vertical dashed/solid line
       canvas.drawLine(Offset(p.dx, 0), Offset(p.dx, size.height), paintDash);
 
-      // Draw glowing point
       final paintPoint = Paint()..color = const Color(0xFFEAB308);
       canvas.drawCircle(p, 5, paintPoint);
       canvas.drawCircle(p, 3, Paint()..color = Colors.black);
