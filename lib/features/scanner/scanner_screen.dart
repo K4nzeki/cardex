@@ -21,21 +21,26 @@ class ScannerScreen extends StatefulWidget {
 
 class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserver {
   CameraController? _controller;
+  List<CameraDescription> _cameras = [];
+  int _selectedCameraIndex = 0;
   bool _isInitialized = false;
   bool _permissionDenied = false;
   bool _isTorchOn = false;
   bool _isBusy = false;
-  bool _isLocked = false;
+  bool _isScanningActive = true;
   bool _isBorderGreen = false;
-  bool _showNotRecognized = false;
   String _liveOcrText = '';
+
+  // Batch Session items
+  final List<CardItem> _batchItems = [];
+  CardItem? _lastRecognizedToastCard;
+  Timer? _toastTimer;
 
   final TextRecognizer _textRecognizer = TextRecognizer(script: TextRecognitionScript.latin);
   final TCGdexClient _tcgClient = TCGdexClient();
   final ScanLockDetector _lockDetector = ScanLockDetector();
 
   DateTime _lastScanTime = DateTime.fromMillisecondsSinceEpoch(0);
-  Timer? _notRecognizedTimer;
   String? _lastScannedKey;
 
   // In-memory lookup cache
@@ -54,7 +59,9 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
     if (state == AppLifecycleState.inactive || state == AppLifecycleState.paused) {
       _stopStream();
     } else if (state == AppLifecycleState.resumed && mounted) {
-      _startStream();
+      if (_isScanningActive) {
+        _startStream();
+      }
     }
   }
 
@@ -68,31 +75,51 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
     }
 
     try {
-      final cameras = await availableCameras();
-      if (cameras.isEmpty) return;
+      _cameras = await availableCameras();
+      if (_cameras.isEmpty) return;
 
-      final camera = cameras.first;
-      _controller = CameraController(
-        camera,
-        ResolutionPreset.high,
-        enableAudio: false,
-        imageFormatGroup: Platform.isAndroid ? ImageFormatGroup.nv21 : ImageFormatGroup.bgra8888,
-      );
+      await _setupCameraController(_cameras[_selectedCameraIndex]);
+    } catch (_) {
+      if (mounted) {
+        setState(() => _permissionDenied = true);
+      }
+    }
+  }
 
+  Future<void> _setupCameraController(CameraDescription camera) async {
+    if (_controller != null) {
+      await _stopStream();
+      await _controller!.dispose();
+    }
+
+    _controller = CameraController(
+      camera,
+      ResolutionPreset.medium,
+      enableAudio: false,
+      imageFormatGroup: Platform.isAndroid ? ImageFormatGroup.nv21 : ImageFormatGroup.bgra8888,
+    );
+
+    try {
       await _controller!.initialize();
-      // Set auto focus and center focus point if supported
       try {
         await _controller!.setFocusMode(FocusMode.auto);
         await _controller!.setFocusPoint(const Offset(0.5, 0.5));
       } catch (_) {}
+
+      if (_isTorchOn) {
+        try {
+          await _controller!.setFlashMode(FlashMode.torch);
+        } catch (_) {}
+      }
 
       if (mounted) {
         setState(() {
           _isInitialized = true;
           _permissionDenied = false;
         });
-        _startStream();
-        _resetNotRecognizedTimer();
+        if (_isScanningActive) {
+          _startStream();
+        }
       }
     } catch (_) {
       if (mounted) {
@@ -101,14 +128,11 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
     }
   }
 
-  void _resetNotRecognizedTimer() {
-    _notRecognizedTimer?.cancel();
-    setState(() => _showNotRecognized = false);
-    _notRecognizedTimer = Timer(const Duration(seconds: 8), () {
-      if (mounted && !_isLocked) {
-        setState(() => _showNotRecognized = true);
-      }
-    });
+  Future<void> _switchCamera() async {
+    if (_cameras.length < 2) return;
+    _selectedCameraIndex = (_selectedCameraIndex + 1) % _cameras.length;
+    setState(() => _isInitialized = false);
+    await _setupCameraController(_cameras[_selectedCameraIndex]);
   }
 
   Future<void> _startStream() async {
@@ -139,18 +163,16 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
   }
 
   Future<void> _processCameraImage(CameraImage image) async {
-    if (_isBusy || _isLocked) return;
+    if (_isBusy || !_isScanningActive) return;
 
     final now = DateTime.now();
-    if (now.difference(_lastScanTime).inMilliseconds < 220) return; // Throttle to ~220ms
+    if (now.difference(_lastScanTime).inMilliseconds < 250) return; // Throttle ~250ms
     _lastScanTime = now;
     _isBusy = true;
 
     try {
       final inputImage = _inputImageFromCameraImage(image);
-      if (inputImage == null) {
-        return;
-      }
+      if (inputImage == null) return;
 
       final recognizedText = await _textRecognizer.processImage(inputImage);
       final List<String> lines = [];
@@ -173,7 +195,8 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
         final lockTriggered = _lockDetector.processFrame(parsed);
 
         if (lockTriggered && parsed.key != _lastScannedKey) {
-          await _handleLock(parsed);
+          _lastScannedKey = parsed.key;
+          await _handleContinuousScan(parsed);
         }
       } else {
         _lockDetector.reset();
@@ -242,412 +265,110 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
     );
   }
 
-  Future<void> _handleLock(CardTextParserResult parsed) async {
-    _isLocked = true;
-    _lastScannedKey = parsed.key;
-
-    HapticFeedback.mediumImpact();
+  Future<void> _handleContinuousScan(CardTextParserResult parsed) async {
+    HapticFeedback.lightImpact();
 
     if (mounted) {
       setState(() => _isBorderGreen = true);
     }
-
-    await Future.delayed(const Duration(milliseconds: 120));
-
+    await Future.delayed(const Duration(milliseconds: 150));
     if (mounted) {
       setState(() => _isBorderGreen = false);
     }
 
-    await _stopStream();
-
     final cardName = parsed.name;
     final collectorNo = parsed.collectorNumber;
-
-    List<dynamic> results = [];
-    Map<String, dynamic>? selectedCard;
-
     final searchQuery = cardName ?? collectorNo ?? '';
-    if (searchQuery.isNotEmpty) {
-      final cacheKey = '$cardName|$collectorNo';
-      if (_lookupCache.containsKey(cacheKey)) {
-        final cached = _lookupCache[cacheKey];
-        if (cached is Map<String, dynamic>) {
-          selectedCard = cached;
-        } else if (cached is List) {
-          results = cached;
-        }
-      } else {
-        results = await _tcgClient.searchCards(searchQuery);
-        if (results.isNotEmpty) {
-          if (collectorNo != null) {
-            final exactMatch = results.firstWhere(
-              (c) => c['localId']?.toString().toLowerCase() == collectorNo.toLowerCase(),
-              orElse: () => null,
-            );
-            if (exactMatch != null) {
-              selectedCard = exactMatch as Map<String, dynamic>;
-              _lookupCache[cacheKey] = selectedCard;
-            } else {
-              _lookupCache[cacheKey] = results;
-            }
+    if (searchQuery.isEmpty) return;
+
+    final cacheKey = '$cardName|$collectorNo';
+    Map<String, dynamic>? selectedCard;
+    List<dynamic> results = [];
+
+    if (_lookupCache.containsKey(cacheKey)) {
+      final cached = _lookupCache[cacheKey];
+      if (cached is Map<String, dynamic>) {
+        selectedCard = cached;
+      } else if (cached is List && cached.isNotEmpty) {
+        selectedCard = cached.first as Map<String, dynamic>;
+      }
+    } else {
+      results = await _tcgClient.searchCards(searchQuery);
+      if (results.isNotEmpty) {
+        if (collectorNo != null) {
+          final exactMatch = results.firstWhere(
+            (c) => c['localId']?.toString().toLowerCase() == collectorNo.toLowerCase(),
+            orElse: () => null,
+          );
+          if (exactMatch != null) {
+            selectedCard = exactMatch as Map<String, dynamic>;
           } else {
-            _lookupCache[cacheKey] = results;
+            selectedCard = results.first as Map<String, dynamic>;
           }
+        } else {
+          selectedCard = results.first as Map<String, dynamic>;
         }
+        _lookupCache[cacheKey] = selectedCard;
       }
     }
 
-    if (!mounted) return;
+    if (selectedCard != null && mounted) {
+      final cardId = selectedCard['id'] ?? 'unknown';
+      final rawImageUrl = selectedCard['image'];
+      final price = _extractPrice(selectedCard, 'Normal');
+      final firstDex = (selectedCard['dexId'] as List?)?.first as int?;
+      final setName = selectedCard['set']?['name'];
+      final localId = selectedCard['localId'];
 
-    if (selectedCard != null) {
-      await _openConfirmSheet(selectedCard);
-    } else if (results.isNotEmpty) {
-      if (results.length == 1) {
-        await _openConfirmSheet(results.first as Map<String, dynamic>);
-      } else {
-        await _showPickListModal(results);
+      // Download official image or use URL
+      String localPath = rawImageUrl != null ? '$rawImageUrl/high.webp' : '';
+      try {
+        if (rawImageUrl != null) {
+          localPath = await _downloadOfficialImage(cardId, rawImageUrl) ?? localPath;
+        }
+      } catch (_) {}
+
+      setState(() {
+        final existingIndex = _batchItems.indexWhere((item) => item.cardId == cardId && item.variant == 'Normal');
+        if (existingIndex >= 0) {
+          final existing = _batchItems[existingIndex];
+          _batchItems[existingIndex] = existing.copyWith(quantity: existing.quantity + 1);
+          _lastRecognizedToastCard = _batchItems[existingIndex];
+        } else {
+          final newItem = CardItem(
+            cardId: cardId,
+            name: selectedCard!['name'] ?? cardName ?? 'Unknown',
+            setName: setName,
+            collectorNumber: localId,
+            dexId: firstDex,
+            variant: 'Normal',
+            localImagePath: localPath,
+            priceUsd: price,
+            quantity: 1,
+            scannedAt: DateTime.now().millisecondsSinceEpoch,
+          );
+          _batchItems.insert(0, newItem);
+          _lastRecognizedToastCard = newItem;
+        }
+      });
+
+      _showToastBanner();
+    }
+
+    // Reset scan key cooldown after 1.5s to allow scanning next card
+    Timer(const Duration(milliseconds: 1500), () {
+      _lastScannedKey = null;
+    });
+  }
+
+  void _showToastBanner() {
+    _toastTimer?.cancel();
+    setState(() {});
+    _toastTimer = Timer(const Duration(seconds: 3), () {
+      if (mounted) {
+        setState(() => _lastRecognizedToastCard = null);
       }
-    } else {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('No match found for "$searchQuery". Try manual search.'),
-          backgroundColor: const Color(0xFFE53935),
-        ),
-      );
-      await _restartAfterCooldown();
-    }
-  }
-
-  Future<void> _showPickListModal(List<dynamic> cards) async {
-    final chosen = await showModalBottomSheet<Map<String, dynamic>>(
-      context: context,
-      backgroundColor: const Color(0xFF17171A),
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
-        side: BorderSide(color: Color(0xFF2A2A30), width: 2.0),
-      ),
-      builder: (ctx) {
-        return Container(
-          constraints: BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.7),
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Text(
-                'Multiple Matches Found',
-                style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
-              ),
-              const SizedBox(height: 12),
-              Expanded(
-                child: ListView.builder(
-                  itemCount: cards.length,
-                  itemBuilder: (ctx, idx) {
-                    final item = cards[idx] as Map<String, dynamic>;
-                    final name = item['name'] ?? 'Unknown';
-                    final localId = item['localId'] ?? '';
-                    final imageUrl = item['image'];
-                    return ListTile(
-                      leading: imageUrl != null
-                          ? Image.network('$imageUrl/low.webp', width: 40, errorBuilder: (c, e, s) => const Icon(Icons.style, color: Colors.white54))
-                          : const Icon(Icons.style, color: Colors.white54),
-                      title: Text(name, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-                      subtitle: Text('No. $localId', style: const TextStyle(color: Colors.white70)),
-                      onTap: () => Navigator.pop(ctx, item),
-                    );
-                  },
-                ),
-              ),
-            ],
-          ),
-        );
-      },
-    );
-
-    if (chosen != null && mounted) {
-      await _openConfirmSheet(chosen);
-    } else {
-      await _restartAfterCooldown();
-    }
-  }
-
-  Future<void> _openConfirmSheet(Map<String, dynamic> cardData) async {
-    final cardId = cardData['id'] ?? 'unknown';
-    final cardDetail = await _tcgClient.getCardDetail(cardId) ?? cardData;
-
-    if (!mounted) return;
-
-    String selectedVariant = 'Normal';
-    final rawImageUrl = cardDetail['image'] ?? cardData['image'];
-
-    final result = await showModalBottomSheet<bool>(
-      context: context,
-      backgroundColor: const Color(0xFF17171A),
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
-        side: BorderSide(color: Color(0xFF2A2A30), width: 2.0),
-      ),
-      builder: (ctx) {
-        return StatefulBuilder(
-          builder: (sheetCtx, setSheetState) {
-            final currentPrice = _extractPrice(cardDetail, selectedVariant);
-            final firstDex = (cardDetail['dexId'] as List?)?.first as int?;
-
-            return Padding(
-              padding: EdgeInsets.only(
-                left: 20,
-                right: 20,
-                top: 20,
-                bottom: MediaQuery.of(sheetCtx).viewInsets.bottom + 24,
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Expanded(
-                        child: Text(
-                          cardDetail['name'] ?? cardData['name'] ?? 'Unknown Card',
-                          style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.bold),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF10201A),
-                          borderRadius: BorderRadius.circular(6),
-                          border: Border.all(color: const Color(0xFF7CFFB2), width: 1.0),
-                        ),
-                        child: Text(
-                          firstDex != null ? 'No. ${firstDex.toString().padLeft(3, '0')}' : 'No. ---',
-                          style: const TextStyle(
-                            color: Color(0xFF7CFFB2),
-                            fontFamily: 'monospace',
-                            fontWeight: FontWeight.bold,
-                            fontSize: 12,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-
-                  if (rawImageUrl != null)
-                    Stack(
-                      children: [
-                        Container(
-                          height: 180,
-                          width: double.infinity,
-                          decoration: BoxDecoration(
-                            color: const Color(0xFF0E0E10),
-                            borderRadius: BorderRadius.circular(8),
-                            border: Border.all(
-                              color: selectedVariant == 'Holofoil'
-                                  ? const Color(0xFFFFD700)
-                                  : selectedVariant == 'Reverse Holo'
-                                      ? const Color(0xFF00E5FF)
-                                      : const Color(0xFF2A2A30),
-                              width: 2.0,
-                            ),
-                          ),
-                          child: ClipRRect(
-                            borderRadius: BorderRadius.circular(6),
-                            child: Image.network(
-                              '$rawImageUrl/high.webp',
-                              fit: BoxFit.contain,
-                              errorBuilder: (ctx, err, stack) => Image.network(
-                                '$rawImageUrl/high.png',
-                                fit: BoxFit.contain,
-                                errorBuilder: (c, e, s) => const Center(
-                                  child: Icon(Icons.broken_image, color: Colors.white38, size: 40),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                        Positioned(
-                          top: 8,
-                          right: 8,
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                            decoration: BoxDecoration(
-                              color: selectedVariant == 'Holofoil'
-                                  ? const Color(0xFFFFD700).withValues(alpha: 0.9)
-                                  : selectedVariant == 'Reverse Holo'
-                                      ? const Color(0xFF00E5FF).withValues(alpha: 0.9)
-                                      : const Color(0xFF2196F3).withValues(alpha: 0.9),
-                              borderRadius: BorderRadius.circular(4),
-                            ),
-                            child: Text(
-                              selectedVariant.toUpperCase(),
-                              style: TextStyle(
-                                color: selectedVariant == 'Normal' ? Colors.white : Colors.black,
-                                fontWeight: FontWeight.bold,
-                                fontSize: 10,
-                                letterSpacing: 0.8,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  const SizedBox(height: 12),
-
-                  Row(
-                    children: ['Normal', 'Reverse Holo', 'Holofoil'].map((v) {
-                      final isSelected = selectedVariant == v;
-                      return Expanded(
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 4.0),
-                          child: _ScaleButton(
-                            onTap: () => setSheetState(() => selectedVariant = v),
-                            child: Container(
-                              constraints: const BoxConstraints(minHeight: 44),
-                              decoration: BoxDecoration(
-                                color: isSelected ? const Color(0xFF2196F3) : const Color(0xFF17171A),
-                                borderRadius: BorderRadius.circular(8),
-                                border: Border.all(
-                                  color: isSelected ? Colors.white : Colors.white24,
-                                  width: isSelected ? 1.5 : 1.0,
-                                ),
-                              ),
-                              child: Center(
-                                child: Text(
-                                  v,
-                                  style: TextStyle(
-                                    color: isSelected ? Colors.white : Colors.white70,
-                                    fontSize: 12,
-                                    fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      );
-                    }).toList(),
-                  ),
-                  const SizedBox(height: 12),
-
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF0E0E10),
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(color: const Color(0xFF2A2A30), width: 1.0),
-                    ),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        const Text('Market Price:', style: TextStyle(color: Colors.white70, fontSize: 13)),
-                        Text(
-                          currentPrice != null ? '\$${currentPrice.toStringAsFixed(2)}' : 'N/A',
-                          style: const TextStyle(
-                            color: Color(0xFF7CFFB2),
-                            fontFamily: 'monospace',
-                            fontSize: 16,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-
-                  Row(
-                    children: [
-                      Expanded(
-                        child: _ScaleButton(
-                          onTap: () => Navigator.pop(sheetCtx, false),
-                          child: Container(
-                            constraints: const BoxConstraints(minHeight: 48),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFF17171A),
-                              borderRadius: BorderRadius.circular(8),
-                              border: Border.all(color: Colors.white24, width: 1.5),
-                            ),
-                            child: const Center(
-                              child: Text('Rescan', style: TextStyle(color: Colors.white70, fontWeight: FontWeight.bold)),
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: _ScaleButton(
-                          onTap: () async {
-                            if (rawImageUrl == null) {
-                              ScaffoldMessenger.of(sheetCtx).showSnackBar(
-                                const SnackBar(content: Text('Cannot save: missing card image.')),
-                              );
-                              return;
-                            }
-
-                            final localRelPath = await _downloadOfficialImage(cardId, rawImageUrl);
-                            if (localRelPath == null) {
-                              if (sheetCtx.mounted) {
-                                ScaffoldMessenger.of(sheetCtx).showSnackBar(
-                                  const SnackBar(content: Text('Image download failed. Save aborted.')),
-                                );
-                              }
-                              return;
-                            }
-
-                            final firstDex = (cardDetail['dexId'] as List?)?.first as int?;
-
-                            final item = CardItem(
-                              cardId: cardId,
-                              name: cardDetail['name'] ?? cardData['name'] ?? 'Unknown',
-                              setName: cardDetail['set']?['name'] ?? cardData['set']?['name'],
-                              collectorNumber: cardDetail['localId'] ?? cardData['localId'],
-                              dexId: firstDex,
-                              variant: selectedVariant,
-                              localImagePath: localRelPath,
-                              priceUsd: currentPrice,
-                              scannedAt: DateTime.now().millisecondsSinceEpoch,
-                            );
-
-                            await DatabaseHelper.instance.insertOrUpdateCard(item);
-
-                            if (sheetCtx.mounted) {
-                              Navigator.pop(sheetCtx, true);
-                            }
-                          },
-                          child: Container(
-                            constraints: const BoxConstraints(minHeight: 48),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFF2196F3),
-                              borderRadius: BorderRadius.circular(8),
-                              border: Border.all(color: Colors.white, width: 1.5),
-                            ),
-                            child: const Center(
-                              child: Text('Save to Pokédex', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            );
-          },
-        );
-      },
-    );
-
-    if (result == true && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Saved to Pokédex!'), backgroundColor: Color(0xFF4CAF50)),
-      );
-    }
-
-    await _restartAfterCooldown();
+    });
   }
 
   double? _extractPrice(Map<String, dynamic> cardData, String variant) {
@@ -655,28 +376,12 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
       final tcgplayer = cardData['tcgplayer'];
       if (tcgplayer != null && tcgplayer['prices'] != null) {
         final prices = tcgplayer['prices'] as Map<String, dynamic>;
-        final variantKey = variant.toLowerCase().replaceAll(' ', '');
-        for (final key in prices.keys) {
-          if (key.toLowerCase().replaceAll(' ', '') == variantKey) {
-            final pMap = prices[key] as Map<String, dynamic>?;
-            if (pMap != null) {
-              final market = pMap['market'] ?? pMap['mid'] ?? pMap['low'];
-              if (market != null) return (market as num).toDouble();
-            }
-          }
-        }
         for (final pMap in prices.values) {
           if (pMap is Map<String, dynamic>) {
             final market = pMap['market'] ?? pMap['mid'] ?? pMap['low'];
             if (market != null) return (market as num).toDouble();
           }
         }
-      }
-      final cardmarket = cardData['cardmarket'];
-      if (cardmarket != null && cardmarket['prices'] != null) {
-        final prices = cardmarket['prices'] as Map<String, dynamic>;
-        final avg = prices['averageSellPrice'] ?? prices['trendPrice'] ?? prices['lowPrice'];
-        if (avg != null) return (avg as num).toDouble();
       }
     } catch (_) {}
     return null;
@@ -685,23 +390,11 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
   Future<String?> _downloadOfficialImage(String cardId, String imageUrl) async {
     try {
       final cleanUrl = imageUrl.endsWith('/') ? imageUrl.substring(0, imageUrl.length - 1) : imageUrl;
-
       final webpUrl = '$cleanUrl/high.webp';
-      var response = await http.get(Uri.parse(webpUrl)).timeout(const Duration(seconds: 10));
+      var response = await http.get(Uri.parse(webpUrl)).timeout(const Duration(seconds: 8));
       if (response.statusCode == 200 && response.bodyBytes.isNotEmpty) {
         final docDir = await getApplicationDocumentsDirectory();
         final relPath = 'cards/$cardId.webp';
-        final file = File('${docDir.path}/$relPath');
-        await file.parent.create(recursive: true);
-        await file.writeAsBytes(response.bodyBytes);
-        return relPath;
-      }
-
-      final pngUrl = '$cleanUrl/high.png';
-      response = await http.get(Uri.parse(pngUrl)).timeout(const Duration(seconds: 10));
-      if (response.statusCode == 200 && response.bodyBytes.isNotEmpty) {
-        final docDir = await getApplicationDocumentsDirectory();
-        final relPath = 'cards/$cardId.png';
         final file = File('${docDir.path}/$relPath');
         await file.parent.create(recursive: true);
         await file.writeAsBytes(response.bodyBytes);
@@ -711,14 +404,197 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
     return null;
   }
 
-  Future<void> _restartAfterCooldown() async {
-    await Future.delayed(const Duration(milliseconds: 1500));
-    _lockDetector.reset();
-    _isLocked = false;
-    _resetNotRecognizedTimer();
-    if (mounted) {
-      await _startStream();
-    }
+  void _openBatchSessionModal() {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: const Color(0xFF17171A),
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        side: BorderSide(color: Color(0xFF2A2A30), width: 2.0),
+      ),
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (modalCtx, setModalState) {
+            final totalCount = _batchItems.fold<int>(0, (sum, item) => sum + item.quantity);
+            final totalValue = _batchItems.fold<double>(0.0, (sum, item) => sum + ((item.priceUsd ?? 0.0) * item.quantity));
+
+            return Container(
+              constraints: BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.8),
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Text(
+                        'Current Batch Session',
+                        style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.close, color: Colors.white70),
+                        onPressed: () => Navigator.pop(modalCtx),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+
+                  // Batch Summary LCD Badge
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF10201A),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: const Color(0xFF7CFFB2), width: 1.5),
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceAround,
+                      children: [
+                        Text('Cards: $totalCount', style: const TextStyle(color: Color(0xFF7CFFB2), fontWeight: FontWeight.bold, fontFamily: 'monospace')),
+                        Container(width: 1, height: 20, color: const Color(0xFF7CFFB2).withValues(alpha: 0.5)),
+                        Text('Est. Value: \$${totalValue.toStringAsFixed(2)}', style: const TextStyle(color: Color(0xFF7CFFB2), fontWeight: FontWeight.bold, fontFamily: 'monospace')),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+
+                  Expanded(
+                    child: _batchItems.isEmpty
+                        ? const Center(
+                            child: Text(
+                              'No cards scanned in this session yet.\nSlide cards underneath the camera!',
+                              style: TextStyle(color: Colors.white54, fontSize: 14),
+                              textAlign: TextAlign.center,
+                            ),
+                          )
+                        : ListView.builder(
+                            itemCount: _batchItems.length,
+                            itemBuilder: (context, index) {
+                              final item = _batchItems[index];
+                              return Container(
+                                margin: const EdgeInsets.only(bottom: 10),
+                                padding: const EdgeInsets.all(10),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFF0E0E10),
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(color: const Color(0xFF2A2A30), width: 1.5),
+                                ),
+                                child: Row(
+                                  children: [
+                                    ClipRRect(
+                                      borderRadius: BorderRadius.circular(6),
+                                      child: SizedBox(
+                                        width: 44,
+                                        height: 60,
+                                        child: item.localImagePath.startsWith('/') && File(item.localImagePath).existsSync()
+                                            ? Image.file(File(item.localImagePath), fit: BoxFit.cover)
+                                            : item.localImagePath.startsWith('http')
+                                                ? Image.network(item.localImagePath, fit: BoxFit.cover, errorBuilder: (c, e, s) => const Icon(Icons.style, color: Colors.white54))
+                                                : const Icon(Icons.style, color: Colors.white54),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            item.name,
+                                            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                          const SizedBox(height: 4),
+                                          Text(
+                                            'No. ${item.collectorNumber ?? '---'} • ${item.variant}',
+                                            style: const TextStyle(color: Colors.white70, fontSize: 12),
+                                          ),
+                                          const SizedBox(height: 4),
+                                          Text(
+                                            '\$${item.priceUsd?.toStringAsFixed(2) ?? '0.00'} each',
+                                            style: const TextStyle(color: Color(0xFF7CFFB2), fontSize: 12, fontFamily: 'monospace'),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    // Quantity Stepper
+                                    Row(
+                                      children: [
+                                        IconButton(
+                                          icon: const Icon(Icons.remove_circle_outline, color: Colors.white54, size: 20),
+                                          onPressed: () {
+                                            setModalState(() {
+                                              if (item.quantity > 1) {
+                                                _batchItems[index] = item.copyWith(quantity: item.quantity - 1);
+                                              } else {
+                                                _batchItems.removeAt(index);
+                                              }
+                                            });
+                                            setState(() {});
+                                          },
+                                        ),
+                                        Text(
+                                          '${item.quantity}',
+                                          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14),
+                                        ),
+                                        IconButton(
+                                          icon: const Icon(Icons.add_circle_outline, color: Color(0xFF2196F3), size: 20),
+                                          onPressed: () {
+                                            setModalState(() {
+                                              _batchItems[index] = item.copyWith(quantity: item.quantity + 1);
+                                            });
+                                            setState(() {});
+                                          },
+                                        ),
+                                      ],
+                                    ),
+                                  ],
+                                ),
+                              );
+                            },
+                          ),
+                  ),
+                  const SizedBox(height: 16),
+
+                  if (_batchItems.isNotEmpty)
+                    _ScaleButton(
+                      onTap: () async {
+                        for (final item in _batchItems) {
+                          await DatabaseHelper.instance.insertOrUpdateCard(item);
+                        }
+                        final count = _batchItems.length;
+                        _batchItems.clear();
+                        Navigator.pop(modalCtx);
+                        setState(() {});
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text('Saved $count batch items to Pokédex!'), backgroundColor: const Color(0xFF4CAF50)),
+                          );
+                        }
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF2196F3),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: Colors.white, width: 1.5),
+                        ),
+                        child: const Center(
+                          child: Text(
+                            'Save Batch to Collection',
+                            style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
   }
 
   void _openManualSearchDialog() {
@@ -756,18 +632,43 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
                 if (query.isNotEmpty) {
                   Navigator.pop(dialogCtx);
                   final results = await _tcgClient.searchCards(query);
-                  if (mounted) {
-                    if (results.isNotEmpty) {
-                      _showPickListModal(results);
-                    } else {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text('No results for "$query"')),
+                  if (mounted && results.isNotEmpty) {
+                    final cardData = results.first as Map<String, dynamic>;
+                    final cardId = cardData['id'] ?? 'unknown';
+                    final rawImageUrl = cardData['image'];
+                    final price = _extractPrice(cardData, 'Normal');
+                    final firstDex = (cardData['dexId'] as List?)?.first as int?;
+                    final setName = cardData['set']?['name'];
+                    final localId = cardData['localId'];
+
+                    String localPath = rawImageUrl != null ? '$rawImageUrl/high.webp' : '';
+                    try {
+                      if (rawImageUrl != null) {
+                        localPath = await _downloadOfficialImage(cardId, rawImageUrl) ?? localPath;
+                      }
+                    } catch (_) {}
+
+                    setState(() {
+                      final newItem = CardItem(
+                        cardId: cardId,
+                        name: cardData['name'] ?? query,
+                        setName: setName,
+                        collectorNumber: localId,
+                        dexId: firstDex,
+                        variant: 'Normal',
+                        localImagePath: localPath,
+                        priceUsd: price,
+                        quantity: 1,
+                        scannedAt: DateTime.now().millisecondsSinceEpoch,
                       );
-                    }
+                      _batchItems.insert(0, newItem);
+                      _lastRecognizedToastCard = newItem;
+                    });
+                    _showToastBanner();
                   }
                 }
               },
-              child: const Text('Search'),
+              child: const Text('Add'),
             ),
           ],
         );
@@ -778,7 +679,7 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _notRecognizedTimer?.cancel();
+    _toastTimer?.cancel();
     _stopStream();
     _controller?.dispose();
     _textRecognizer.close();
@@ -804,7 +705,7 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
                 ),
                 const SizedBox(height: 8),
                 const Text(
-                  'Cardex requires camera access to automatically scan Pokémon cards.',
+                  'Cardex requires camera access to automatically scan trading cards.',
                   style: TextStyle(color: Colors.white70, fontSize: 14),
                   textAlign: TextAlign.center,
                 ),
@@ -835,6 +736,9 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
       );
     }
 
+    final totalBatchCount = _batchItems.fold<int>(0, (sum, item) => sum + item.quantity);
+    final totalBatchValue = _batchItems.fold<double>(0.0, (sum, item) => sum + ((item.priceUsd ?? 0.0) * item.quantity));
+
     return Scaffold(
       backgroundColor: Colors.black,
       body: Stack(
@@ -842,22 +746,61 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
         children: [
           CameraPreview(_controller!),
 
+          // Viewfinder Frame (Optimized 63:88 card ratio)
           Center(
             child: AnimatedContainer(
-              duration: const Duration(milliseconds: 120),
+              duration: const Duration(milliseconds: 150),
               width: 260,
-              height: 380,
+              height: 364,
               decoration: BoxDecoration(
                 border: Border.all(
                   color: _isBorderGreen ? const Color(0xFF4CAF50) : const Color(0xFF2196F3),
                   width: _isBorderGreen ? 4.0 : 2.5,
                 ),
                 borderRadius: BorderRadius.circular(16),
-                color: Colors.black.withValues(alpha: 0.05),
+                color: Colors.black.withValues(alpha: 0.03),
+              ),
+              child: Stack(
+                children: [
+                  Positioned(
+                    top: 8,
+                    left: 0,
+                    right: 0,
+                    child: Center(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.7),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: Colors.white24, width: 1.0),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(
+                              width: 6,
+                              height: 6,
+                              decoration: const BoxDecoration(
+                                color: Color(0xFF7CFFB2),
+                                shape: BoxShape.circle,
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            const Text(
+                              'Scanning...',
+                              style: TextStyle(color: Color(0xFF7CFFB2), fontSize: 11, fontWeight: FontWeight.bold, letterSpacing: 0.5),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
 
+          // Top App Bar Controls
           Positioned(
             top: 48,
             left: 16,
@@ -865,90 +808,146 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF17171A).withValues(alpha: 0.9),
-                        borderRadius: BorderRadius.circular(20),
-                        border: Border.all(color: const Color(0xFF2A2A30), width: 1.5),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Container(
-                            width: 8,
-                            height: 8,
-                            decoration: BoxDecoration(
-                              color: _isLocked ? const Color(0xFF4CAF50) : const Color(0xFF2196F3),
-                              shape: BoxShape.circle,
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Text(
-                            _isLocked ? 'Card found' : 'Looking for a card…',
-                            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13),
-                          ),
-                        ],
-                      ),
-                    ),
-                    if (_liveOcrText.isNotEmpty)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 4, left: 4),
-                        child: Text(
-                          'OCR: $_liveOcrText',
-                          style: const TextStyle(color: Color(0xFF7CFFB2), fontSize: 11, fontFamily: 'monospace'),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                  ],
-                ),
-
+                // Batch Session Badge Button
                 _ScaleButton(
-                  onTap: _toggleTorch,
+                  onTap: _openBatchSessionModal,
                   child: Container(
-                    width: 44,
-                    height: 44,
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
                     decoration: BoxDecoration(
-                      color: _isTorchOn ? const Color(0xFFFFEB3B) : const Color(0xFF17171A).withValues(alpha: 0.9),
-                      shape: BoxShape.circle,
-                      border: Border.all(color: Colors.white24, width: 1.5),
+                      color: const Color(0xFF17171A).withValues(alpha: 0.95),
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(color: const Color(0xFF7CFFB2), width: 1.5),
                     ),
-                    child: Icon(
-                      _isTorchOn ? Icons.flash_on : Icons.flash_off,
-                      color: _isTorchOn ? Colors.black : Colors.white,
-                      size: 20,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.layers, color: Color(0xFF7CFFB2), size: 16),
+                        const SizedBox(width: 8),
+                        Text(
+                          '$totalBatchCount cards • \$${totalBatchValue.toStringAsFixed(2)}',
+                          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13, fontFamily: 'monospace'),
+                        ),
+                      ],
                     ),
                   ),
+                ),
+
+                // Top Right Controls (Torch & Camera Switch)
+                Row(
+                  children: [
+                    if (_cameras.length > 1) ...[
+                      _ScaleButton(
+                        onTap: _switchCamera,
+                        child: Container(
+                          width: 44,
+                          height: 44,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF17171A).withValues(alpha: 0.9),
+                            shape: BoxShape.circle,
+                            border: Border.all(color: Colors.white24, width: 1.5),
+                          ),
+                          child: const Icon(Icons.cameraswitch, color: Colors.white, size: 20),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                    ],
+                    _ScaleButton(
+                      onTap: _toggleTorch,
+                      child: Container(
+                        width: 44,
+                        height: 44,
+                        decoration: BoxDecoration(
+                          color: _isTorchOn ? const Color(0xFFFFEB3B) : const Color(0xFF17171A).withValues(alpha: 0.9),
+                          shape: BoxShape.circle,
+                          border: Border.all(color: Colors.white24, width: 1.5),
+                        ),
+                        child: Icon(
+                          _isTorchOn ? Icons.flash_on : Icons.flash_off,
+                          color: _isTorchOn ? Colors.black : Colors.white,
+                          size: 20,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),
           ),
 
+          // Recognized Card Toast Banner at Bottom / Manual Search
           Positioned(
             bottom: 30,
-            left: 0,
-            right: 0,
+            left: 16,
+            right: 16,
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                if (_showNotRecognized)
-                  Container(
+                if (_lastRecognizedToastCard != null)
+                  AnimatedContainer(
+                    duration: const Duration(milliseconds: 200),
                     margin: const EdgeInsets.only(bottom: 12),
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                    padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
                       color: const Color(0xFF17171A).withValues(alpha: 0.95),
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(color: const Color(0xFFFFEB3B), width: 1.5),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: const Color(0xFF4CAF50), width: 2.0),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.5),
+                          blurRadius: 10,
+                          offset: const Offset(0, 4),
+                        ),
+                      ],
                     ),
-                    child: const Text(
-                      'Not recognized? Try manual search below.',
-                      style: TextStyle(color: Color(0xFFFFEB3B), fontSize: 12, fontWeight: FontWeight.bold),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 36,
+                          height: 50,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF0E0E10),
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(4),
+                            child: _lastRecognizedToastCard!.localImagePath.startsWith('/') && File(_lastRecognizedToastCard!.localImagePath).existsSync()
+                                ? Image.file(File(_lastRecognizedToastCard!.localImagePath), fit: BoxFit.cover)
+                                : const Icon(Icons.style, color: Colors.white54, size: 20),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                'CARD RECOGNIZED & ADDED',
+                                style: TextStyle(color: Color(0xFF4CAF50), fontSize: 10, fontWeight: FontWeight.bold, letterSpacing: 1.0),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                _lastRecognizedToastCard!.name,
+                                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                'No. ${_lastRecognizedToastCard!.collectorNumber ?? '---'} • \$${_lastRecognizedToastCard!.priceUsd?.toStringAsFixed(2) ?? 'N/A'}',
+                                style: const TextStyle(color: Color(0xFF7CFFB2), fontSize: 12, fontFamily: 'monospace'),
+                              ),
+                            ],
+                          ),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.visibility, color: Colors.white70),
+                          onPressed: _openBatchSessionModal,
+                        ),
+                      ],
                     ),
                   ),
+
+                // Manual Search Button
                 _ScaleButton(
                   onTap: _openManualSearchDialog,
                   child: Container(

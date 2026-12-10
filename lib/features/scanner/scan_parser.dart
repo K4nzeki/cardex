@@ -75,7 +75,7 @@ class CardTextParser {
     s = s.replaceAll(RegExp(r'\b(Basic|Stage\s*1|Stage\s*2|RESTORED)\b', caseSensitive: false), '');
     s = s.replaceAll(RegExp(r'\bHP\s*\d+\b', caseSensitive: false), '');
     s = s.replaceAll(RegExp(r'\b\d+\s*HP\b', caseSensitive: false), '');
-    s = s.replaceAll(RegExp(r"[^a-zA-ZÀ-ÿ0-9\s\-\.'vVxXgG]"), '');
+    s = s.replaceAll(RegExp(r"[^a-zA-ZÀ-ÿ0-9\s\-.'vVxXgG]"), '');
     s = s.trim();
     if (s.isEmpty) return null;
     return s;
