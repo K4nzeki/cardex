@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'features/pokedex/pokedex_screen.dart';
+import 'features/home/home_screen.dart';
 import 'features/scanner/scanner_screen.dart';
-import 'features/settings/settings_screen.dart';
+import 'features/portfolio/portfolio_screen.dart';
+import 'features/wishlist/wishlist_screen.dart';
+import 'features/profile/profile_screen.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -20,10 +22,11 @@ class CardexApp extends StatelessWidget {
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         brightness: Brightness.dark,
-        scaffoldBackgroundColor: const Color(0xFF0E0E10),
+        scaffoldBackgroundColor: const Color(0xFF000000),
         colorScheme: const ColorScheme.dark(
-          primary: Color(0xFF2196F3),
-          surface: Color(0xFF17171A),
+          primary: Color(0xFFEAB308),
+          surface: Color(0xFF1C1C1E),
+          background: Color(0xFF000000),
         ),
       ),
       home: const MainShell(),
@@ -51,9 +54,11 @@ class _MainShellState extends State<MainShell> {
   }
 
   final List<Widget> _screens = [
-    const PokedexScreen(),
+    const HomeScreen(),
     const ScannerScreen(),
-    const SettingsScreen(),
+    const PortfolioScreen(),
+    const WishlistScreen(),
+    const ProfileScreen(),
   ];
 
   @override
@@ -62,34 +67,47 @@ class _MainShellState extends State<MainShell> {
       body: _screens[_currentIndex],
       bottomNavigationBar: Container(
         decoration: const BoxDecoration(
-          color: Color(0xFFE53935), // Pokédex Red Device Body
+          color: Color(0xFF121212),
           border: Border(
-            top: BorderSide(color: Color(0xFF0E0E10), width: 2.0),
+            top: BorderSide(color: Color(0xFF242426), width: 1.5),
           ),
         ),
         child: SafeArea(
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 6.0),
+            padding: const EdgeInsets.symmetric(horizontal: 8.0, vertical: 8.0),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceAround,
               children: [
-                _DeviceNavItem(
-                  icon: Icons.collections,
-                  label: 'Pokédex',
+                _NavItem(
+                  icon: Icons.home_rounded,
+                  label: 'Home',
                   isSelected: _currentIndex == 0,
                   onTap: () => _setTab(0),
                 ),
-                _DeviceNavItem(
-                  icon: Icons.camera_alt,
+                _NavItem(
+                  icon: Icons.camera_alt_rounded,
                   label: 'Scanner',
                   isSelected: _currentIndex == 1,
                   onTap: () => _setTab(1),
                 ),
-                _DeviceNavItem(
-                  icon: Icons.settings,
-                  label: 'Settings',
+                // Center / Highlighted Cardex Portfolio Tab
+                _CenterNavItem(
+                  icon: Icons.style_rounded,
+                  label: 'Cardex',
                   isSelected: _currentIndex == 2,
                   onTap: () => _setTab(2),
+                ),
+                _NavItem(
+                  icon: Icons.bookmark_rounded,
+                  label: 'Wishlist',
+                  isSelected: _currentIndex == 3,
+                  onTap: () => _setTab(3),
+                ),
+                _NavItem(
+                  icon: Icons.person_rounded,
+                  label: 'Profile',
+                  isSelected: _currentIndex == 4,
+                  onTap: () => _setTab(4),
                 ),
               ],
             ),
@@ -100,13 +118,13 @@ class _MainShellState extends State<MainShell> {
   }
 }
 
-class _DeviceNavItem extends StatefulWidget {
+class _NavItem extends StatefulWidget {
   final IconData icon;
   final String label;
   final bool isSelected;
   final VoidCallback onTap;
 
-  const _DeviceNavItem({
+  const _NavItem({
     required this.icon,
     required this.label,
     required this.isSelected,
@@ -114,10 +132,10 @@ class _DeviceNavItem extends StatefulWidget {
   });
 
   @override
-  State<_DeviceNavItem> createState() => _DeviceNavItemState();
+  State<_NavItem> createState() => _NavItemState();
 }
 
-class _DeviceNavItemState extends State<_DeviceNavItem> {
+class _NavItemState extends State<_NavItem> {
   bool _isPressed = false;
 
   @override
@@ -128,19 +146,81 @@ class _DeviceNavItemState extends State<_DeviceNavItem> {
       onTapCancel: () => setState(() => _isPressed = false),
       onTap: widget.onTap,
       child: AnimatedScale(
-        scale: _isPressed ? 0.97 : 1.0,
+        scale: _isPressed ? 0.95 : 1.0,
         duration: const Duration(milliseconds: 150),
-        curve: const Cubic(0.23, 1.0, 0.32, 1.0),
         child: Container(
-          constraints: const BoxConstraints(minHeight: 44, minWidth: 80),
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           decoration: BoxDecoration(
-            color: widget.isSelected ? const Color(0xFF2196F3) : const Color(0xFF17171A),
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(
-              color: widget.isSelected ? Colors.white : const Color(0xFF0E0E10),
-              width: 1.5,
-            ),
+            color: widget.isSelected ? const Color(0xFF1C1C1E) : Colors.transparent,
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                widget.icon,
+                size: 22,
+                color: widget.isSelected ? const Color(0xFFEAB308) : Colors.white54,
+              ),
+              const SizedBox(height: 4),
+              Text(
+                widget.label,
+                style: TextStyle(
+                  color: widget.isSelected ? Colors.white : Colors.white54,
+                  fontWeight: widget.isSelected ? FontWeight.bold : FontWeight.normal,
+                  fontSize: 11,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CenterNavItem extends StatefulWidget {
+  final IconData icon;
+  final String label;
+  final bool isSelected;
+  final VoidCallback onTap;
+
+  const _CenterNavItem({
+    required this.icon,
+    required this.label,
+    required this.isSelected,
+    required this.onTap,
+  });
+
+  @override
+  State<_CenterNavItem> createState() => _CenterNavItemState();
+}
+
+class _CenterNavItemState extends State<_CenterNavItem> {
+  bool _isPressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTapDown: (_) => setState(() => _isPressed = true),
+      onTapUp: (_) => setState(() => _isPressed = false),
+      onTapCancel: () => setState(() => _isPressed = false),
+      onTap: widget.onTap,
+      child: AnimatedScale(
+        scale: _isPressed ? 0.95 : 1.0,
+        duration: const Duration(milliseconds: 150),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          decoration: BoxDecoration(
+            color: const Color(0xFFEAB308),
+            borderRadius: BorderRadius.circular(16),
+            boxShadow: [
+              BoxShadow(
+                color: const Color(0xFFEAB308).withValues(alpha: 0.3),
+                blurRadius: 8,
+                offset: const Offset(0, 2),
+              ),
+            ],
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
@@ -148,15 +228,15 @@ class _DeviceNavItemState extends State<_DeviceNavItem> {
               Icon(
                 widget.icon,
                 size: 20,
-                color: widget.isSelected ? Colors.white : Colors.white70,
+                color: Colors.black,
               ),
               const SizedBox(width: 6),
               Text(
                 widget.label,
-                style: TextStyle(
-                  color: widget.isSelected ? Colors.white : Colors.white70,
-                  fontWeight: widget.isSelected ? FontWeight.bold : FontWeight.normal,
-                  fontSize: 13,
+                style: const TextStyle(
+                  color: Colors.black,
+                  fontWeight: FontWeight.w900,
+                  fontSize: 12,
                 ),
               ),
             ],
