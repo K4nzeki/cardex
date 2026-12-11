@@ -3,19 +3,19 @@ import 'package:flutter/foundation.dart';
 
 class StageLatencyMetrics {
   final int sharpnessCheckMs;
-  final int objectDetectionOcrMs;
+  final int ocrMs;
   final int visionApiMs;
   final int totalMs;
 
   const StageLatencyMetrics({
     this.sharpnessCheckMs = 0,
-    this.objectDetectionOcrMs = 0,
+    this.ocrMs = 0,
     this.visionApiMs = 0,
     this.totalMs = 0,
   });
 
   @override
-  String toString() => 'Latency [Sharpness: ${sharpnessCheckMs}ms | OCR/Detection: ${objectDetectionOcrMs}ms | VisionAPI: ${visionApiMs}ms | Total: ${totalMs}ms]';
+  String toString() => 'Latency [Sharpness: ${sharpnessCheckMs}ms | OCR: ${ocrMs}ms | VisionAPI: ${visionApiMs}ms | Total: ${totalMs}ms]';
 }
 
 class ImageSharpnessEvaluator {

@@ -4,7 +4,6 @@ import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
-import 'package:google_mlkit_object_detection/google_mlkit_object_detection.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -41,7 +40,6 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
   Timer? _toastTimer;
 
   final TextRecognizer _textRecognizer = TextRecognizer(script: TextRecognitionScript.latin);
-  late final ObjectDetector _objectDetector;
   final TCGdexClient _tcgClient = TCGdexClient();
   final ScanLockDetector _scanLockDetector = ScanLockDetector();
 
@@ -55,14 +53,6 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-
-    final options = ObjectDetectorOptions(
-      mode: DetectionMode.stream,
-      classifyObjects: true,
-      multipleObjects: true,
-    );
-    _objectDetector = ObjectDetector(options: options);
-
     _initCamera();
   }
 
@@ -80,7 +70,6 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
       }
     }
     _textRecognizer.close();
-    _objectDetector.close();
     _toastTimer?.cancel();
     super.dispose();
   }
@@ -241,20 +230,6 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
         return;
       }
 
-      final detectedObjects = await _objectDetector.processImage(inputImage);
-      if (detectedObjects.length > 1) {
-        final List<List<double>> boxes = detectedObjects.map((obj) {
-          final b = obj.boundingBox;
-          return [b.left, b.top, b.right, b.bottom];
-        }).toList();
-
-        for (int i = 0; i < boxes.length; i++) {
-          for (int j = i + 1; j < boxes.length; j++) {
-            BoundingBoxOverlapHelper.computeIoU(boxes[i], boxes[j]);
-          }
-        }
-      }
-
       final recognizedText = await _textRecognizer.processImage(inputImage);
       final List<String> lines = [];
 
@@ -285,7 +260,7 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
         setState(() {
           _lastLatencyMetrics = StageLatencyMetrics(
             sharpnessCheckMs: sharpnessMs,
-            objectDetectionOcrMs: ocrMs,
+            ocrMs: ocrMs,
             visionApiMs: visionMs,
             totalMs: stopwatchTotal.elapsedMilliseconds,
           );
@@ -939,7 +914,7 @@ Extract ONLY crisp, unblurred text from this Pokémon card—never guess obscure
                         border: Border.all(color: Colors.white24),
                       ),
                       child: Text(
-                        '⚡ ${_lastLatencyMetrics!.totalMs}ms (${_lastLatencyMetrics!.sharpnessCheckMs}s|${_lastLatencyMetrics!.objectDetectionOcrMs}o)',
+                        '⚡ ${_lastLatencyMetrics!.totalMs}ms (${_lastLatencyMetrics!.sharpnessCheckMs}s|${_lastLatencyMetrics!.ocrMs}o)',
                         style: const TextStyle(color: Color(0xFF7CFFB2), fontSize: 10, fontFamily: 'monospace'),
                       ),
                     ),
