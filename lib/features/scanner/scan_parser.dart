@@ -28,7 +28,6 @@ class ImageSharpnessEvaluator {
     double sumSq = 0.0;
     int count = 0;
 
-    // Subsample step for speed
     const step = 4;
     for (int y = 1; y < height - 1; y += step) {
       final rowOffset = y * width;
@@ -40,7 +39,6 @@ class ImageSharpnessEvaluator {
         final left = yBytes[idx - 1];
         final right = yBytes[idx + 1];
 
-        // Laplacian kernel approximation: 4 * center - (top + bottom + left + right)
         final laplacian = (4 * center - top - bottom - left - right).abs().toDouble();
         sum += laplacian;
         sumSq += laplacian * laplacian;
@@ -161,32 +159,10 @@ class CardTextParser {
 }
 
 class ScanLockDetector {
-  final List<String> _history = [];
-  final int windowSize = 3;
-  final int requiredMatches = 2;
-
+  /// Instant scan lock on the very first valid parsed frame for maximum responsiveness over wireless/live camera streams.
   bool processFrame(CardTextParserResult result) {
-    if (!result.isValid || result.name == null) {
-      _history.clear();
-      return false;
-    }
-
-    final normalizedName = result.name!.toLowerCase().trim();
-    _history.add(normalizedName);
-    if (_history.length > windowSize) {
-      _history.removeAt(0);
-    }
-
-    final matches = _history.where((name) => name == normalizedName).length;
-    if (matches >= requiredMatches) {
-      _history.clear();
-      return true;
-    }
-
-    return false;
+    return result.isValid && result.name != null;
   }
 
-  void reset() {
-    _history.clear();
-  }
+  void reset() {}
 }

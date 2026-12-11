@@ -44,24 +44,19 @@ void main() {
     });
   });
 
-  group('ScanLockDetector Sliding Window Voting Tests', () {
-    test('Locks on 2 out of 3 matching frames', () {
+  group('ScanLockDetector Instant Lock Tests', () {
+    test('Locks immediately on first valid frame', () {
       final detector = ScanLockDetector();
       const r1 = CardTextParserResult(name: 'Ditto VMAX');
-      const r2 = CardTextParserResult(name: 'Ditto VMAX');
 
-      expect(detector.processFrame(r1), isFalse);
-      expect(detector.processFrame(r2), isTrue);
+      expect(detector.processFrame(r1), isTrue);
     });
 
-    test('Reset clears state', () {
+    test('Returns false on invalid frame', () {
       final detector = ScanLockDetector();
-      const result = CardTextParserResult(name: 'Ditto VMAX');
+      const r1 = CardTextParserResult(name: null);
 
-      detector.processFrame(result);
-      detector.reset();
-
-      expect(detector.processFrame(result), isFalse);
+      expect(detector.processFrame(r1), isFalse);
     });
   });
 

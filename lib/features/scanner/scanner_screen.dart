@@ -182,7 +182,7 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
     if (_isBusy) return;
 
     final now = DateTime.now();
-    if (now.difference(_lastScanTime).inMilliseconds < 250) return; // Drop-latest / throttle ~250ms
+    if (now.difference(_lastScanTime).inMilliseconds < 150) return; // Drop-latest / throttle ~150ms
     _lastScanTime = now;
     _isBusy = true;
 
@@ -202,8 +202,8 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
         stopwatchSharpness.stop();
         sharpnessMs = stopwatchSharpness.elapsedMilliseconds;
 
-        // Reject blurry frames (threshold ~25.0 for cards)
-        if (variance < 25.0) {
+        // Reject severely blurred frames (threshold ~8.0 to support wireless / compressed streams)
+        if (variance < 8.0) {
           _isBusy = false;
           return;
         }
@@ -301,10 +301,18 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
   }
 
   Future<Map<String, dynamic>?> _callVisionApiFallback(CameraImage image) async {
-    // Exact Vision API prompt fallback integration
+    // Pokémon TCG Pokédex Vision API Scanner prompt
+    const visionPrompt = '''
+You are a Pokémon TCG Pokédex card scanner. Scan only the sharp, unblurred, unobstructed regions of the card image and completely ignore any blurred, frosted, grainy, or obscured areas.
+
+Strict Rules:
+- Only extract text and visual details that are crisp and clearly legible (such as the top header, Pokémon name, stage/VMAX/EX badge, or bottom-left set symbol, regulation mark, and collector number).
+- Do NOT guess, hallucinate, or fill in text from blurred or covered regions (such as HP, attacks, damage numbers, weakness, or retreat cost if obscured). Mark unreadable fields as null.
+- Identify the exact Pokémon card using only the legible fields (e.g., Name + Collector Number) and return the result in structured JSON.
+''';
     try {
-      // Prompt used for Vision API fallback when local OCR fails or glare obscures:
-      // "Identify the primary trading card shown in this cropped image. Return ONLY valid JSON (no markdown, no explanation)..."
+      if (visionPrompt.isEmpty) return null;
+      // Pass image bytes / cropped image and visionPrompt to Vision API endpoint when configured
       return null;
     } catch (_) {
       return null;
