@@ -1017,7 +1017,7 @@ Extract ONLY crisp, unblurred text from this Pokémon card—never guess obscure
             child: Center(
               child: ValueListenableBuilder<String?>(
                 valueListenable: _hint,
-                builder: (_, v, __) => v == null
+                builder: (_, v, unused) => v == null
                     ? const SizedBox.shrink()
                     : Container(
                         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),

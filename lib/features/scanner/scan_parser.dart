@@ -400,8 +400,7 @@ class CardTextParser {
   static String? cleanName(String text) {
     var s = text;
     s = s.replaceAll(RegExp(r'\b(Basic|Stage\s*1|Stage\s*2|RESTORED)\b', caseSensitive: false), '');
-    s = s.replaceAll(RegExp(r'\bHP\s*\d*\b', caseSensitive: false), '');
-    s = s.replaceAll(RegExp(r'\b\d+\s*HP\b', caseSensitive: false), '');
+    s = s.replaceAll(RegExp(r'\b(\d+\s*HP|HP\s*\d*)\b', caseSensitive: false), '');
     s = s.replaceAll(RegExp(r"[^a-zA-ZÀ-ÿ0-9\s\-.'vVxXgG]"), '');
     s = s.replaceAll(RegExp(r'\s+\d+$'), '').trim(); // stray HP digits; "Porygon2" has no space so survives
     if (s.isEmpty) return null;
