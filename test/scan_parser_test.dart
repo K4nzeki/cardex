@@ -54,6 +54,19 @@ void main() {
       expect(detector.processFrame(r1), isTrue);
     });
 
+    test('Locks on a stable name when collector number OCR varies', () {
+      final detector = ScanLockDetector();
+      const frames = [
+        CardTextParserResult(name: 'Ditto VMAX', collectorNumber: '025/102'),
+        CardTextParserResult(name: 'Ditto VMAX'),
+        CardTextParserResult(name: 'Ditto VMAX', collectorNumber: '025'),
+      ];
+
+      expect(detector.processFrame(frames[0]), isFalse);
+      expect(detector.processFrame(frames[1]), isFalse);
+      expect(detector.processFrame(frames[2]), isTrue);
+    });
+
     test('Does not lock on one valid frame or invalid frames', () {
       final detector = ScanLockDetector();
       const valid = CardTextParserResult(name: 'Ditto VMAX');

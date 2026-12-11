@@ -379,9 +379,7 @@ class ScanLockDetector {
   final List<String?> _recentKeys = [];
 
   bool processFrame(CardTextParserResult result) {
-    final key = result.isValid
-        ? '${_normalizeCardName(result.name)}|${normalizeCardNumber(result.collectorNumber) ?? ''}'
-        : null;
+    final key = result.isValid ? _normalizeCardName(result.name) : null;
     _recentKeys.add(key);
     if (_recentKeys.length > 5) _recentKeys.removeAt(0);
 
