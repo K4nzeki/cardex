@@ -33,6 +33,7 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
   // Batch Session items & 3-step pipeline state
   final List<CardItem> _batchItems = [];
   final Set<String> _sessionCardUids = {};
+  final Set<String> _duplicateBatchKeys = {};
   String? _lastScannedUid;
   DateTime _lastScanHoldTime = DateTime.fromMillisecondsSinceEpoch(0);
 
@@ -335,7 +336,6 @@ Extract ONLY crisp, unblurred text from this Pokémon card—never guess obscure
       setState(() => _isBorderGreen = false);
     }
 
-    // 2 & 3. Execute strict scoring match and batch auto-upload
     final isGoldOrFullArt = result.cardTreatment == 'gold_secret_rare' ||
         result.cardTreatment == 'full_art' ||
         result.cardTreatment == 'alt_art' ||
@@ -350,20 +350,27 @@ Extract ONLY crisp, unblurred text from this Pokémon card—never guess obscure
     );
   }
 
-  Future<void> _executeCardSearchAndSave(String cardName, String? collectorNo, {int? hp, List<String>? attacks, bool isGoldOrFullArt = false}) async {
-    final searchQuery = cardName;
-    if (searchQuery.isEmpty) return;
+  Future<void> _executeCardSearchAndSave(
+    String cardName,
+    String? collectorNo, {
+    int? hp,
+    List<String>? attacks,
+    bool isGoldOrFullArt = false,
+  }) async {
+    final query = cardName.trim();
+    if (query.isEmpty) return;
 
-    final cacheKey = '$cardName|$collectorNo|$hp';
+    final normScanNum = normalizeCardNumber(collectorNo);
+    final cacheKey = '${query.toLowerCase()}|${normScanNum ?? ''}|${hp ?? ''}';
+
     List<dynamic> results = [];
-
     if (_lookupCache.containsKey(cacheKey)) {
       final cached = _lookupCache[cacheKey];
       if (cached is List && cached.isNotEmpty) {
         results = cached;
       }
     } else {
-      results = await _tcgClient.searchCards(searchQuery);
+      results = await _tcgClient.searchCards(query);
       if (results.isNotEmpty) {
         _lookupCache[cacheKey] = results;
       }
@@ -371,124 +378,67 @@ Extract ONLY crisp, unblurred text from this Pokémon card—never guess obscure
 
     if (results.isEmpty) return;
 
-    final candidates = results.map((c) => CardCandidate.fromMap(c as Map<String, dynamic>)).toList();
+    final candidates = results
+        .whereType<Map<String, dynamic>>()
+        .map((c) => CardCandidate.fromMap(c))
+        .toList();
 
-    // Strict Scoring Match via findBestCardMatch
     final bestMatch = findBestCardMatch(
       candidates,
       scannedNumber: collectorNo,
       scannedHp: hp,
-      scannedAbilitiesOrAttacks: attacks ?? [],
+      scannedAbilitiesOrAttacks: attacks ?? const [],
     );
 
     if (bestMatch != null) {
-      await _handleBatchAutoUpload(bestMatch.rawData);
+      await _handleBatchAutoUpload(
+        bestMatch.rawData,
+        isGoldOrFullArt: isGoldOrFullArt,
+      );
       return;
     }
 
-    // Guard against saving low-confidence or mismatched cards
-    if (results.length == 1) {
-      await _handleBatchAutoUpload(results.first as Map<String, dynamic>);
-    } else {
-      await _showVariantPickerModal(results);
+    if (normScanNum == null && candidates.length == 1) {
+      await _handleBatchAutoUpload(
+        candidates.first.rawData,
+        isGoldOrFullArt: isGoldOrFullArt,
+      );
+      return;
     }
+
+    await _showVariantPickerModal(results);
   }
 
-  Future<void> _handleBatchAutoUpload(Map<String, dynamic> cardData) async {
-    final name = cardData['name'] ?? 'Unknown';
-    final localId = cardData['localId'] ?? '';
-    final key = '${name.toLowerCase()}_${localId.toLowerCase()}';
+  Future<void> _handleBatchAutoUpload(
+    Map<String, dynamic> cardData, {
+    bool isGoldOrFullArt = false,
+  }) async {
+    final name = (cardData['name'] ?? 'Unknown').toString().trim();
+    final localId = (cardData['localId'] ?? '').toString().trim();
+    final normId = normalizeCardNumber(localId) ?? localId.toLowerCase();
+    final key = '${name.toLowerCase()}_$normId';
 
     if (_sessionCardUids.contains(key)) {
-      final addDuplicate = await _showDuplicateWarningDialog(cardName: name, collectorNumber: localId);
-      if (!addDuplicate) return;
+      _duplicateBatchKeys.add(key);
+      setState(() {
+        _lastRecognizedToastCard = CardItem(
+          cardId: (cardData['id'] ?? key).toString(),
+          name: name,
+          setName: (cardData['set']?['name'] ?? cardData['setName'] ?? 'Special Set').toString(),
+          collectorNumber: localId,
+          variant: isGoldOrFullArt ? 'Special / Foil' : 'Normal',
+          localImagePath: '',
+          priceUsd: _extractPrice(cardData, 'Normal'),
+          quantity: 1,
+          scannedAt: DateTime.now().millisecondsSinceEpoch,
+        );
+      });
+      _showToastBanner(message: 'Duplicate skipped: $name ($localId) already in batch');
+      return;
     }
 
     _sessionCardUids.add(key);
-    await _processSelectedCard(cardData);
-  }
-
-  Future<bool> _showDuplicateWarningDialog({required String cardName, required String collectorNumber}) async {
-    if (!mounted) return false;
-    final res = await showDialog<bool>(
-      context: context,
-      builder: (ctx) {
-        return AlertDialog(
-          backgroundColor: const Color(0xFF1C1C1E),
-          title: const Text('Duplicate Card in Batch', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-          content: Text('"$cardName" (No. $collectorNumber) is already in this batch session.\n\nAdd another copy (+1) or skip?', style: const TextStyle(color: Colors.white70)),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Skip', style: TextStyle(color: Colors.white54)),
-            ),
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFEAB308), foregroundColor: Colors.black),
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('Add Copy (+1)', style: TextStyle(fontWeight: FontWeight.bold)),
-            ),
-          ],
-        );
-      },
-    );
-    return res ?? false;
-  }
-
-  InputImage? _inputImageFromCameraImage(CameraImage image) {
-    if (_controller == null) return null;
-    final camera = _controller!.description;
-    final sensorOrientation = camera.sensorOrientation;
-
-    InputImageRotation rotation = InputImageRotation.rotation0deg;
-    switch (sensorOrientation) {
-      case 90:
-        rotation = InputImageRotation.rotation90deg;
-        break;
-      case 180:
-        rotation = InputImageRotation.rotation180deg;
-        break;
-      case 270:
-        rotation = InputImageRotation.rotation270deg;
-        break;
-      case 0:
-      default:
-        rotation = InputImageRotation.rotation0deg;
-        break;
-    }
-
-    final format = Platform.isAndroid ? InputImageFormat.nv21 : InputImageFormat.bgra8888;
-
-    if (Platform.isAndroid && image.planes.length >= 2) {
-      final yPlane = image.planes[0];
-      final uvPlane = image.planes[1];
-
-      final yBytes = yPlane.bytes;
-      final uvBytes = uvPlane.bytes;
-
-      final allBytes = Uint8List(yBytes.length + uvBytes.length);
-      allBytes.setRange(0, yBytes.length, yBytes);
-      allBytes.setRange(yBytes.length, yBytes.length + uvBytes.length, uvBytes);
-
-      return InputImage.fromBytes(
-        bytes: allBytes,
-        metadata: InputImageMetadata(
-          size: Size(image.width.toDouble(), image.height.toDouble()),
-          rotation: rotation,
-          format: format,
-          bytesPerRow: yPlane.bytesPerRow,
-        ),
-      );
-    }
-
-    return InputImage.fromBytes(
-      bytes: image.planes.first.bytes,
-      metadata: InputImageMetadata(
-        size: Size(image.width.toDouble(), image.height.toDouble()),
-        rotation: rotation,
-        format: format,
-        bytesPerRow: image.planes.first.bytesPerRow,
-      ),
-    );
+    await _processSelectedCard(cardData, isGoldOrFullArt: isGoldOrFullArt);
   }
 
   Future<void> _showVariantPickerModal(List<dynamic> cards) async {
@@ -557,60 +507,72 @@ Extract ONLY crisp, unblurred text from this Pokémon card—never guess obscure
     );
 
     if (chosen != null && mounted) {
-      await _processSelectedCard(chosen);
+      await _handleBatchAutoUpload(chosen);
     }
   }
 
-  Future<void> _processSelectedCard(Map<String, dynamic> cardData) async {
-    final cardId = cardData['id'] ?? 'unknown';
+  Future<void> _processSelectedCard(
+    Map<String, dynamic> cardData, {
+    bool isGoldOrFullArt = false,
+  }) async {
+    final cardId = (cardData['id'] ?? 'unknown').toString();
     final cardDetail = await _tcgClient.getCardDetail(cardId) ?? cardData;
 
     final rawImageUrl = cardDetail['image'] ?? cardData['image'];
-    final price = _extractPrice(cardDetail, 'Normal') ?? _extractPrice(cardData, 'Normal');
+    final resolvedName = (cardDetail['name'] ?? cardData['name'] ?? 'Unknown').toString().trim();
+    final resolvedLocalId = (cardDetail['localId'] ?? cardData['localId'] ?? '').toString().trim();
+    final setName = (cardDetail['set']?['name'] ??
+            cardDetail['set']?['name'] ??
+            cardDetail['setName'] ??
+            'Special Set')
+        .toString();
     final firstDex = (cardDetail['dexId'] as List?)?.first as int?;
-    final setName = cardDetail['set']?['name'] ?? cardData['set']?['name'] ?? cardData['setName'] ?? 'Special Set';
-    final localId = cardDetail['localId'] ?? cardData['localId'];
-    final cardName = cardDetail['name'] ?? cardData['name'] ?? 'Unknown';
+    final variantLabel = isGoldOrFullArt ? 'Special / Foil' : 'Normal';
+    final price =
+        _extractPrice(cardDetail, variantLabel) ?? _extractPrice(cardData, variantLabel);
+
+    final normId = normalizeCardNumber(resolvedLocalId) ?? resolvedLocalId.toLowerCase();
+    _sessionCardUids.add('${resolvedName.toLowerCase()}_$normId');
 
     String localPath = rawImageUrl != null ? '$rawImageUrl/high.webp' : '';
     try {
       if (rawImageUrl != null) {
-        localPath = await _downloadOfficialImage(cardId, rawImageUrl) ?? localPath;
+        localPath = await _downloadOfficialImage(cardId, rawImageUrl.toString()) ?? localPath;
       }
     } catch (_) {}
 
     late final CardItem cardToSave;
     setState(() {
-      final existingIndex = _batchItems.indexWhere((item) => item.cardId == cardId && item.variant == 'Normal');
+      final existingIndex = _batchItems.indexWhere(
+        (item) => item.cardId == cardId && item.variant == variantLabel,
+      );
       if (existingIndex >= 0) {
         final existing = _batchItems[existingIndex];
         _batchItems[existingIndex] = existing.copyWith(quantity: existing.quantity + 1);
         cardToSave = _batchItems[existingIndex];
-        _lastRecognizedToastCard = cardToSave;
       } else {
-        final newItem = CardItem(
+        cardToSave = CardItem(
           cardId: cardId,
-          name: cardName,
+          name: resolvedName,
           setName: setName,
-          collectorNumber: localId,
+          collectorNumber: resolvedLocalId,
           dexId: firstDex,
-          variant: 'Normal',
+          variant: variantLabel,
           localImagePath: localPath,
           priceUsd: price,
           quantity: 1,
           scannedAt: DateTime.now().millisecondsSinceEpoch,
         );
-        _batchItems.insert(0, newItem);
-        cardToSave = newItem;
-        _lastRecognizedToastCard = newItem;
+        _batchItems.insert(0, cardToSave);
       }
+      _lastRecognizedToastCard = cardToSave;
     });
 
     await DatabaseHelper.instance.insertOrUpdateCard(cardToSave);
     _showToastBanner();
   }
 
-  void _showToastBanner() {
+  void _showToastBanner({String? message}) {
     _toastTimer?.cancel();
     setState(() {});
     _toastTimer = Timer(const Duration(seconds: 3), () {
@@ -821,6 +783,63 @@ Extract ONLY crisp, unblurred text from this Pokémon card—never guess obscure
           },
         );
       },
+    );
+  }
+
+  InputImage? _inputImageFromCameraImage(CameraImage image) {
+    if (_controller == null) return null;
+    final camera = _controller!.description;
+    final sensorOrientation = camera.sensorOrientation;
+
+    InputImageRotation rotation = InputImageRotation.rotation0deg;
+    switch (sensorOrientation) {
+      case 90:
+        rotation = InputImageRotation.rotation90deg;
+        break;
+      case 180:
+        rotation = InputImageRotation.rotation180deg;
+        break;
+      case 270:
+        rotation = InputImageRotation.rotation270deg;
+        break;
+      case 0:
+      default:
+        rotation = InputImageRotation.rotation0deg;
+        break;
+    }
+
+    final format = Platform.isAndroid ? InputImageFormat.nv21 : InputImageFormat.bgra8888;
+
+    if (Platform.isAndroid && image.planes.length >= 2) {
+      final yPlane = image.planes[0];
+      final uvPlane = image.planes[1];
+
+      final yBytes = yPlane.bytes;
+      final uvBytes = uvPlane.bytes;
+
+      final allBytes = Uint8List(yBytes.length + uvBytes.length);
+      allBytes.setRange(0, yBytes.length, yBytes);
+      allBytes.setRange(yBytes.length, yBytes.length + uvBytes.length, uvBytes);
+
+      return InputImage.fromBytes(
+        bytes: allBytes,
+        metadata: InputImageMetadata(
+          size: Size(image.width.toDouble(), image.height.toDouble()),
+          rotation: rotation,
+          format: format,
+          bytesPerRow: yPlane.bytesPerRow,
+        ),
+      );
+    }
+
+    return InputImage.fromBytes(
+      bytes: image.planes.first.bytes,
+      metadata: InputImageMetadata(
+        size: Size(image.width.toDouble(), image.height.toDouble()),
+        rotation: rotation,
+        format: format,
+        bytesPerRow: image.planes.first.bytesPerRow,
+      ),
     );
   }
 

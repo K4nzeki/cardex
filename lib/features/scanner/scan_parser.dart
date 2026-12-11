@@ -157,7 +157,13 @@ CardCandidate? findBestCardMatch(
       if (normCardNum == normScanNum) {
         score += 100;
       } else {
-        score -= 60; // Penalize wrong number so 085 doesn't beat SV087
+        final scanHasLetters = RegExp(r'[A-Z]').hasMatch(normScanNum);
+        final cardHasLetters = RegExp(r'[A-Z]').hasMatch(normCardNum ?? '');
+        if (scanHasLetters && !cardHasLetters) {
+          score -= 120; // Heavy penalty so 085 never wins over SV087
+        } else {
+          score -= 60;
+        }
       }
     }
 
