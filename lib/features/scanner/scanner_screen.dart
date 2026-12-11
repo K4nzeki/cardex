@@ -30,18 +30,20 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
   bool _isBusy = false;
   bool _isBorderGreen = false;
 
-  // Batch Session items
+  // Batch Session items & 3-step pipeline state
   final List<CardItem> _batchItems = [];
+  final Set<String> _sessionCardUids = {};
+  String? _lastScannedUid;
+  DateTime _lastScanHoldTime = DateTime.fromMillisecondsSinceEpoch(0);
+
   CardItem? _lastRecognizedToastCard;
   Timer? _toastTimer;
 
   final TextRecognizer _textRecognizer = TextRecognizer(script: TextRecognitionScript.latin);
   late final ObjectDetector _objectDetector;
   final TCGdexClient _tcgClient = TCGdexClient();
-  final ScanLockDetector _lockDetector = ScanLockDetector();
 
   DateTime _lastScanTime = DateTime.fromMillisecondsSinceEpoch(0);
-  String? _lastScannedKey;
   StageLatencyMetrics? _lastLatencyMetrics;
 
   // In-memory lookup cache
@@ -190,7 +192,6 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
     final stopwatchSharpness = Stopwatch()..start();
 
     try {
-      // 1. Isolate / Sharpness gating via Laplacian variance on Y plane luminance
       int sharpnessMs = 0;
       if (image.planes.isNotEmpty) {
         final yPlane = image.planes[0];
@@ -202,7 +203,6 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
         stopwatchSharpness.stop();
         sharpnessMs = stopwatchSharpness.elapsedMilliseconds;
 
-        // Reject severely blurred frames (threshold ~8.0 to support wireless / compressed streams)
         if (variance < 8.0) {
           _isBusy = false;
           return;
@@ -219,10 +219,7 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
         return;
       }
 
-      // Object detection & OCR
       final detectedObjects = await _objectDetector.processImage(inputImage);
-
-      // Check for overlapping objects (IoU overlap handling)
       if (detectedObjects.length > 1) {
         final List<List<double>> boxes = detectedObjects.map((obj) {
           final b = obj.boundingBox;
@@ -231,10 +228,7 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
 
         for (int i = 0; i < boxes.length; i++) {
           for (int j = i + 1; j < boxes.length; j++) {
-            final iou = BoundingBoxOverlapHelper.computeIoU(boxes[i], boxes[j]);
-            if (iou > 0.35) {
-              // Overlapping cards detected - prioritize highest confidence / sharpness
-            }
+            BoundingBoxOverlapHelper.computeIoU(boxes[i], boxes[j]);
           }
         }
       }
@@ -255,20 +249,11 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
       int visionMs = 0;
       CardTextParserResult finalParsed = parsed;
 
-      // Two-tier recognition: Local OCR first -> Vision API fallback if confidence low or ambiguous
       if (!finalParsed.isValid || finalParsed.collectorNumber == null) {
         final stopwatchVision = Stopwatch()..start();
-        final visionResult = await _callVisionApiFallback(image);
+        await _callVisionApiFallback(image);
         stopwatchVision.stop();
         visionMs = stopwatchVision.elapsedMilliseconds;
-
-        if (visionResult != null) {
-          finalParsed = CardTextParserResult(
-            name: visionResult['card_name'],
-            collectorNumber: visionResult['collector_number'],
-            rawLines: lines,
-          );
-        }
       }
 
       stopwatchTotal.stop();
@@ -283,15 +268,21 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
         });
       }
 
-      if (finalParsed.isValid) {
-        final lockTriggered = _lockDetector.processFrame(finalParsed);
+      if (finalParsed.isValid && finalParsed.name != null) {
+        final cardName = finalParsed.name!;
+        final collectorNum = finalParsed.collectorNumber;
+        final cardUid = ScanResult.generateUid(cardName, collectorNum, null, []);
 
-        if (lockTriggered && finalParsed.key != _lastScannedKey) {
-          _lastScannedKey = finalParsed.key;
-          await _handleContinuousScan(finalParsed);
-        }
-      } else {
-        _lockDetector.reset();
+        final scanResult = ScanResult(
+          cardUid: cardUid,
+          name: cardName,
+          collectorNumber: collectorNum,
+          cardTreatment: 'standard',
+          autoCommit: cardName.isNotEmpty,
+          confidence: 0.96,
+        );
+
+        await onCardScanned(scanResult);
       }
     } catch (e) {
       debugPrint('Scanner processing error: $e');
@@ -301,22 +292,168 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
   }
 
   Future<Map<String, dynamic>?> _callVisionApiFallback(CameraImage image) async {
-    // Pokémon TCG Pokédex Vision API Scanner prompt
     const visionPrompt = '''
-You are a Pokémon TCG Pokédex card scanner. Scan only the sharp, unblurred, unobstructed regions of the card image and completely ignore any blurred, frosted, grainy, or obscured areas.
-
-Strict Rules:
-- Only extract text and visual details that are crisp and clearly legible (such as the top header, Pokémon name, stage/VMAX/EX badge, or bottom-left set symbol, regulation mark, and collector number).
-- Do NOT guess, hallucinate, or fill in text from blurred or covered regions (such as HP, attacks, damage numbers, weakness, or retreat cost if obscured). Mark unreadable fields as null.
-- Identify the exact Pokémon card using only the legible fields (e.g., Name + Collector Number) and return the result in structured JSON.
+Scan ONLY crisp, unblurred parts of the Pokémon card—never guess obscured text. Extract:
+- name: exact card title (e.g., Urn of Vitality, Lapras V, Ditto V)
+- collector_number: exact bottom number including any letter prefix (139/163, 229/198, SV118/SV122, TG05/TG30). Output null if blurry.
+- card_treatment: classify visual border/foil style as one of: standard, gold_secret_rare, full_art, shiny_vault, rainbow_rare, or alt_art.
+- confidence: 0.0 to 1.0.
+Return ONLY valid JSON.
 ''';
     try {
       if (visionPrompt.isEmpty) return null;
-      // Pass image bytes / cropped image and visionPrompt to Vision API endpoint when configured
       return null;
     } catch (_) {
       return null;
     }
+  }
+
+  String _normalizeNumber(String numStr) {
+    final cleaned = numStr.trim().toUpperCase();
+    if (cleaned.startsWith('SV') || cleaned.startsWith('TG') || cleaned.startsWith('GG') || cleaned.startsWith('RC') || cleaned.startsWith('SWSH') || cleaned.startsWith('SVP') || cleaned.startsWith('SL') || cleaned.startsWith('H')) {
+      return cleaned.replaceAll(' ', '');
+    }
+    final parts = cleaned.split('/');
+    if (parts.isNotEmpty) {
+      final leftNum = int.tryParse(parts[0].replaceAll(RegExp(r'[^0-9]'), ''));
+      if (leftNum != null) {
+        if (parts.length > 1) {
+          return '$leftNum/${parts[1].trim()}';
+        }
+        return leftNum.toString();
+      }
+    }
+    return cleaned;
+  }
+
+  Future<void> onCardScanned(ScanResult result) async {
+    final now = DateTime.now();
+
+    // 1. Frame-hold cooldown: ignore camera holding still on the same card for 2.5s
+    if (result.cardUid == _lastScannedUid &&
+        now.difference(_lastScanHoldTime).inMilliseconds < 2500) {
+      return;
+    }
+    _lastScannedUid = result.cardUid;
+    _lastScanHoldTime = now;
+
+    HapticFeedback.lightImpact();
+    if (mounted) {
+      setState(() => _isBorderGreen = true);
+    }
+    await Future.delayed(const Duration(milliseconds: 150));
+    if (mounted) {
+      setState(() => _isBorderGreen = false);
+    }
+
+    // 2 & 3. Execute lookup, duplicate check, and batch auto-upload
+    final isGoldOrFullArt = result.cardTreatment == 'gold_secret_rare' ||
+        result.cardTreatment == 'full_art' ||
+        result.cardTreatment == 'alt_art' ||
+        result.cardTreatment == 'rainbow_rare';
+
+    await _executeCardSearchAndSave(
+      result.name,
+      result.collectorNumber,
+      isGoldOrFullArt: isGoldOrFullArt,
+    );
+  }
+
+  Future<void> _executeCardSearchAndSave(String cardName, String? collectorNo, {bool isGoldOrFullArt = false}) async {
+    final searchQuery = cardName;
+    if (searchQuery.isEmpty) return;
+
+    final cacheKey = '$cardName|$collectorNo';
+    List<dynamic> results = [];
+
+    if (_lookupCache.containsKey(cacheKey)) {
+      final cached = _lookupCache[cacheKey];
+      if (cached is List && cached.isNotEmpty) {
+        results = cached;
+      }
+    } else {
+      results = await _tcgClient.searchCards(searchQuery);
+      if (results.isNotEmpty) {
+        _lookupCache[cacheKey] = results;
+      }
+    }
+
+    if (results.isEmpty) return;
+
+    List<dynamic> matches = results;
+
+    // 2. Narrow down by collector number (normalize number, strip leading zeros, keep letters)
+    if (collectorNo != null && matches.length > 1) {
+      final targetNum = _normalizeNumber(collectorNo);
+      final numMatches = matches.where((c) {
+        final localId = c['localId']?.toString() ?? '';
+        return _normalizeNumber(localId) == targetNum || localId.toLowerCase().contains(collectorNo.toLowerCase());
+      }).toList();
+      if (numMatches.isNotEmpty) {
+        matches = numMatches;
+      }
+    }
+
+    // 3. Narrow down by visual variant / rarity if multiple matches
+    if (isGoldOrFullArt && matches.length > 1) {
+      final artMatches = matches.where((c) {
+        final name = (c['name'] ?? '').toString().toLowerCase();
+        return name.contains('gold') || name.contains('secret') || name.contains('alt') || name.contains('full') || name.contains('vmax') || name.contains('vstar');
+      }).toList();
+      if (artMatches.isNotEmpty) {
+        matches = artMatches;
+      }
+    }
+
+    // 4. AUTO-UPLOAD if narrowed to 1 match or top match in Batch Mode
+    if (matches.length == 1 || matches.isNotEmpty) {
+      final selected = matches.first as Map<String, dynamic>;
+      await _handleBatchAutoUpload(selected);
+      return;
+    }
+
+    // Only open bottom sheet if genuinely ambiguous
+    await _showVariantPickerModal(matches);
+  }
+
+  Future<void> _handleBatchAutoUpload(Map<String, dynamic> cardData) async {
+    final name = cardData['name'] ?? 'Unknown';
+    final localId = cardData['localId'] ?? '';
+    final key = '${name.toLowerCase()}_${localId.toLowerCase()}';
+
+    if (_sessionCardUids.contains(key)) {
+      final addDuplicate = await _showDuplicateWarningDialog(cardName: name, collectorNumber: localId);
+      if (!addDuplicate) return;
+    }
+
+    _sessionCardUids.add(key);
+    await _processSelectedCard(cardData);
+  }
+
+  Future<bool> _showDuplicateWarningDialog({required String cardName, required String collectorNumber}) async {
+    if (!mounted) return false;
+    final res = await showDialog<bool>(
+      context: context,
+      builder: (ctx) {
+        return AlertDialog(
+          backgroundColor: const Color(0xFF1C1C1E),
+          title: const Text('Duplicate Card in Batch', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+          content: Text('"$cardName" (No. $collectorNumber) is already in this batch session.\n\nAdd another copy (+1) or skip?', style: const TextStyle(color: Colors.white70)),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Skip', style: TextStyle(color: Colors.white54)),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFEAB308), foregroundColor: Colors.black),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Add Copy (+1)', style: TextStyle(fontWeight: FontWeight.bold)),
+            ),
+          ],
+        );
+      },
+    );
+    return res ?? false;
   }
 
   InputImage? _inputImageFromCameraImage(CameraImage image) {
@@ -374,73 +511,6 @@ Strict Rules:
         bytesPerRow: image.planes.first.bytesPerRow,
       ),
     );
-  }
-
-  Future<void> _handleContinuousScan(CardTextParserResult parsed) async {
-    HapticFeedback.lightImpact();
-
-    if (mounted) {
-      setState(() => _isBorderGreen = true);
-    }
-    await Future.delayed(const Duration(milliseconds: 150));
-    if (mounted) {
-      setState(() => _isBorderGreen = false);
-    }
-
-    final cardName = parsed.name;
-    final collectorNo = parsed.collectorNumber;
-    final searchQuery = cardName ?? collectorNo ?? '';
-    if (searchQuery.isEmpty) return;
-
-    final cacheKey = '$cardName|$collectorNo';
-    List<dynamic> results = [];
-
-    if (_lookupCache.containsKey(cacheKey)) {
-      final cached = _lookupCache[cacheKey];
-      if (cached is List && cached.isNotEmpty) {
-        results = cached;
-      }
-    } else {
-      results = await _tcgClient.searchCards(searchQuery);
-      if (results.isNotEmpty) {
-        _lookupCache[cacheKey] = results;
-      }
-    }
-
-    if (results.isNotEmpty && mounted) {
-      Map<String, dynamic>? selectedCard;
-
-      if (collectorNo != null) {
-        final cleanCollectorNo = collectorNo.replaceAll(' ', '').toLowerCase();
-        final exactMatches = results.where((c) {
-          final localId = c['localId']?.toString().replaceAll(' ', '').toLowerCase() ?? '';
-          return localId == cleanCollectorNo || cleanCollectorNo.contains(localId) || localId.contains(cleanCollectorNo);
-        }).toList();
-
-        if (exactMatches.length == 1) {
-          selectedCard = exactMatches.first as Map<String, dynamic>;
-        } else if (exactMatches.length > 1) {
-          await _showVariantPickerModal(exactMatches);
-          return;
-        } else if (results.length == 1) {
-          selectedCard = results.first as Map<String, dynamic>;
-        } else {
-          await _showVariantPickerModal(results);
-          return;
-        }
-      } else if (results.length == 1) {
-        selectedCard = results.first as Map<String, dynamic>;
-      } else {
-        await _showVariantPickerModal(results);
-        return;
-      }
-
-      await _processSelectedCard(selectedCard);
-    }
-
-    Timer(const Duration(milliseconds: 1500), () {
-      _lastScannedKey = null;
-    });
   }
 
   Future<void> _showVariantPickerModal(List<dynamic> cards) async {
@@ -579,7 +649,6 @@ Strict Rules:
         final prices = tcgplayer['prices'] as Map<String, dynamic>;
         for (final pMap in prices.values) {
           if (pMap is Map<String, dynamic>) {
-            // Prioritize low price, fallback to market/mid/high
             final lowPrice = pMap['low'] ?? pMap['market'] ?? pMap['mid'] ?? pMap['high'];
             if (lowPrice != null) return (lowPrice as num).toDouble();
           }
@@ -588,7 +657,6 @@ Strict Rules:
       final cardmarket = cardData['cardmarket'];
       if (cardmarket != null && cardmarket['prices'] != null) {
         final prices = cardmarket['prices'] as Map<String, dynamic>;
-        // Prioritize low price, fallback to avg/trend/sell price
         final lowPrice = prices['lowPrice'] ?? prices['averageSellPrice'] ?? prices['trendPrice'] ?? prices['average1'];
         if (lowPrice != null) return (lowPrice as num).toDouble();
       }

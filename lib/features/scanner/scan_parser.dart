@@ -74,6 +74,43 @@ class BoundingBoxOverlapHelper {
   }
 }
 
+class ScanResult {
+  final String cardUid;
+  final String name;
+  final String? collectorNumber;
+  final String? setPrefix;
+  final String? cardTreatment;
+  final int? hp;
+  final List<String> attacks;
+  final bool autoCommit;
+  final double confidence;
+
+  const ScanResult({
+    required this.cardUid,
+    required this.name,
+    this.collectorNumber,
+    this.setPrefix,
+    this.cardTreatment,
+    this.hp,
+    this.attacks = const [],
+    this.autoCommit = true,
+    this.confidence = 0.95,
+  });
+
+  static String generateUid(String name, String? collectorNumber, int? hp, List<String> attacks) {
+    final cleanName = name.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '-');
+    if (collectorNumber != null && collectorNumber.isNotEmpty) {
+      final cleanNum = collectorNumber.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '-');
+      return '${cleanName}_$cleanNum';
+    }
+    if (hp != null && attacks.isNotEmpty) {
+      final cleanAttack = attacks.first.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '-');
+      return '${cleanName}_${hp}_$cleanAttack';
+    }
+    return cleanName;
+  }
+}
+
 class CardTextParserResult {
   final String? name;
   final String? collectorNumber;
@@ -88,7 +125,7 @@ class CardTextParserResult {
 
 class CardTextParser {
   static final RegExp collectorNumberRegex = RegExp(
-    r'\b([A-Z]{0,3}\s*\d{1,3}\s*/\s*[A-Z]{0,3}\s*\d{1,3}|SWSH\s*\d{1,3}|SV\s*\d{1,3}|PROMO\s+\d+)\b',
+    r'\b([A-Z]{0,4}\s*\d{1,4}\s*/\s*[A-Z]{0,4}\s*\d{1,4}|(SWSH|SV|TG|GG|RC|SVP|SM|XY|BW|SL|H)\s*\d{1,4})\b',
     caseSensitive: false,
   );
 
