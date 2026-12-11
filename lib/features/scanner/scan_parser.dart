@@ -138,6 +138,7 @@ String? normalizeCardNumber(String? raw) {
 
 CardCandidate? findBestCardMatch(
   List<CardCandidate> candidates, {
+  String? scannedName,
   required String? scannedNumber,
   required int? scannedHp,
   required List<String> scannedAbilitiesOrAttacks,
@@ -146,30 +147,30 @@ CardCandidate? findBestCardMatch(
 
   final normScanNum = normalizeCardNumber(scannedNumber);
   final normMoves = scannedAbilitiesOrAttacks.map((s) => s.toLowerCase().trim()).toSet();
+  final normScanName = _normalizeCardName(scannedName);
 
   CardCandidate? best;
   int bestScore = -1;
+  var bestCount = 0;
+  var matchingNameCount = 0;
 
   for (final card in candidates) {
-    int score = 0;
-    final normCardNum = normalizeCardNumber(card.localId);
+    if (normScanName != null && _normalizeCardName(card.name) != normScanName) {
+      continue;
+    }
+    matchingNameCount++;
 
-    // 1. Collector number match (strongest signal when present)
-    if (normScanNum != null && normScanNum.isNotEmpty) {
-      if (normCardNum == normScanNum) {
-        score += 100;
-      } else {
-        final scanHasLetters = RegExp(r'[A-Z]').hasMatch(normScanNum);
-        final cardHasLetters = RegExp(r'[A-Z]').hasMatch(normCardNum ?? '');
-        if (scanHasLetters && !cardHasLetters) {
-          score -= 120; // Heavy penalty so 085 never wins over SV087
-        } else {
-          score -= 60;
-        }
-      }
+    final normCardNum = normalizeCardNumber(card.localId);
+    if (normScanNum != null && normScanNum.isNotEmpty && normCardNum != normScanNum) {
+      continue;
     }
 
-    // 2. Ability / Attack names match
+    int score = 0;
+
+    if (normScanNum != null && normScanNum.isNotEmpty) {
+      score += 100;
+    }
+
     final cardMoveNames = {
       ...card.abilities.map((a) => a.toLowerCase().trim()),
       ...card.attacks.map((a) => a.toLowerCase().trim()),
@@ -177,7 +178,6 @@ CardCandidate? findBestCardMatch(
     final overlap = cardMoveNames.intersection(normMoves).length;
     score += overlap * 40;
 
-    // 3. HP match
     if (scannedHp != null && card.hp == scannedHp) {
       score += 15;
     }
@@ -185,11 +185,34 @@ CardCandidate? findBestCardMatch(
     if (score > bestScore) {
       bestScore = score;
       best = card;
+      bestCount = 1;
+    } else if (score == bestScore) {
+      bestCount++;
     }
   }
 
-  // Require strong evidence (e.g., matching number OR matching ability/attack)
-  return bestScore >= 40 ? best : null;
+  if (best == null || bestCount != 1) return null;
+
+  final hasExactNumber = normScanNum != null &&
+      normScanNum.isNotEmpty &&
+      normalizeCardNumber(best.localId) == normScanNum;
+  final bestMoves = {
+    ...best.abilities.map((a) => a.toLowerCase().trim()),
+    ...best.attacks.map((a) => a.toLowerCase().trim()),
+  };
+  final hasMoveEvidence = normMoves.isNotEmpty && bestMoves.intersection(normMoves).isNotEmpty;
+  final hasUniqueNameAndHpEvidence =
+      matchingNameCount == 1 && scannedHp != null && best.hp == scannedHp;
+
+  return hasExactNumber || hasMoveEvidence || hasUniqueNameAndHpEvidence ? best : null;
+}
+
+String? _normalizeCardName(String? name) {
+  if (name == null || name.trim().isEmpty) return null;
+  return name
+      .toLowerCase()
+      .replaceAll(RegExp(r"[^a-zA-ZÀ-ÿ0-9]"), '')
+      .trim();
 }
 
 class ScanResult {
@@ -354,10 +377,17 @@ class CardTextParser {
 }
 
 class ScanLockDetector {
-  /// Instant scan lock on the very first valid parsed frame for maximum responsiveness over wireless/live camera streams.
+  final List<String?> _recentKeys = [];
+
   bool processFrame(CardTextParserResult result) {
-    return result.isValid && result.name != null;
+    final key = result.isValid
+        ? '${_normalizeCardName(result.name)}|${normalizeCardNumber(result.collectorNumber) ?? ''}'
+        : null;
+    _recentKeys.add(key);
+    if (_recentKeys.length > 5) _recentKeys.removeAt(0);
+
+    return key != null && _recentKeys.where((recentKey) => recentKey == key).length >= 3;
   }
 
-  void reset() {}
+  void reset() => _recentKeys.clear();
 }
