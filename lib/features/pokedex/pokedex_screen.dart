@@ -352,10 +352,12 @@ class _PokedexScreenState extends State<PokedexScreen> {
                       borderRadius: BorderRadius.circular(4),
                       child: imageFile.existsSync()
                           ? Image.file(imageFile, fit: BoxFit.cover)
-                          : Container(
-                              color: const Color(0xFF0E0E10),
-                              child: const Center(child: Icon(Icons.broken_image, color: Colors.white38)),
-                            ),
+                          : card.localImagePath.startsWith('http')
+                              ? Image.network(card.localImagePath, fit: BoxFit.cover, errorBuilder: (c, e, s) => Container(color: const Color(0xFF0E0E10), child: const Center(child: Icon(Icons.broken_image, color: Colors.white38))))
+                              : Container(
+                                  color: const Color(0xFF0E0E10),
+                                  child: const Center(child: Icon(Icons.broken_image, color: Colors.white38)),
+                                ),
                     ),
                   ),
                 ),
@@ -534,7 +536,9 @@ class _PokedexScreenState extends State<PokedexScreen> {
                   borderRadius: BorderRadius.circular(10),
                   child: imageFile.existsSync()
                       ? Image.file(imageFile, fit: BoxFit.contain)
-                      : const Center(child: Icon(Icons.broken_image, color: Colors.white38, size: 48)),
+                      : card.localImagePath.startsWith('http')
+                          ? Image.network(card.localImagePath, fit: BoxFit.contain, errorBuilder: (c, e, s) => const Center(child: Icon(Icons.broken_image, color: Colors.white38, size: 48)))
+                          : const Center(child: Icon(Icons.broken_image, color: Colors.white38, size: 48)),
                 ),
               ),
               const SizedBox(height: 16),

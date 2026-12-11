@@ -114,10 +114,12 @@ class CardCandidate {
       }
     }
 
+    final rawLocalId = map['localId']?.toString() ?? map['id']?.toString().split('-').last;
+
     return CardCandidate(
       id: map['id']?.toString() ?? '',
       name: map['name']?.toString() ?? '',
-      localId: map['localId']?.toString(),
+      localId: rawLocalId,
       hp: map['hp'] is int ? map['hp'] : int.tryParse(map['hp']?.toString() ?? ''),
       abilities: abs,
       attacks: atts,

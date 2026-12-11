@@ -390,9 +390,30 @@ Extract ONLY crisp, unblurred text from this Pokémon card—never guess obscure
       scannedAbilitiesOrAttacks: attacks ?? const [],
     );
 
-    if (bestMatch != null) {
+    CardCandidate? resolvedMatch = bestMatch;
+
+    // Fallback 1: Direct normalized collector number match (e.g. "SV087/SV122" matches localId "SV087")
+    if (resolvedMatch == null && normScanNum != null && normScanNum.isNotEmpty) {
+      for (final candidate in candidates) {
+        final candNum = normalizeCardNumber(candidate.localId);
+        if (candNum == normScanNum) {
+          resolvedMatch = candidate;
+          break;
+        }
+      }
+    }
+
+    // Fallback 2: In batch mode, if HP matches and there's a clear single candidate, pick it automatically
+    if (resolvedMatch == null && hp != null) {
+      final hpMatches = candidates.where((c) => c.hp == hp).toList();
+      if (hpMatches.length == 1) {
+        resolvedMatch = hpMatches.first;
+      }
+    }
+
+    if (resolvedMatch != null) {
       await _handleBatchAutoUpload(
-        bestMatch.rawData,
+        resolvedMatch.rawData,
         isGoldOrFullArt: isGoldOrFullArt,
       );
       return;
@@ -409,6 +430,16 @@ Extract ONLY crisp, unblurred text from this Pokémon card—never guess obscure
     await _showVariantPickerModal(results);
   }
 
+  String? _resolveRemoteImageUrl(dynamic rawImage) {
+    if (rawImage == null) return null;
+    final url = rawImage.toString().trim();
+    if (url.isEmpty) return null;
+    if (url.endsWith('.png') || url.endsWith('.jpg') || url.endsWith('.jpeg') || url.endsWith('.webp')) {
+      return url;
+    }
+    return '$url/high.webp';
+  }
+
   Future<void> _handleBatchAutoUpload(
     Map<String, dynamic> cardData, {
     bool isGoldOrFullArt = false,
@@ -420,6 +451,8 @@ Extract ONLY crisp, unblurred text from this Pokémon card—never guess obscure
 
     if (_sessionCardUids.contains(key)) {
       _duplicateBatchKeys.add(key);
+      final rawImg = cardData['image'];
+      final fallbackUrl = _resolveRemoteImageUrl(rawImg) ?? '';
       setState(() {
         _lastRecognizedToastCard = CardItem(
           cardId: (cardData['id'] ?? key).toString(),
@@ -427,7 +460,7 @@ Extract ONLY crisp, unblurred text from this Pokémon card—never guess obscure
           setName: (cardData['set']?['name'] ?? cardData['setName'] ?? 'Special Set').toString(),
           collectorNumber: localId,
           variant: isGoldOrFullArt ? 'Special / Foil' : 'Normal',
-          localImagePath: '',
+          localImagePath: fallbackUrl,
           priceUsd: _extractPrice(cardData, 'Normal'),
           quantity: 1,
           scannedAt: DateTime.now().millisecondsSinceEpoch,
@@ -485,7 +518,7 @@ Extract ONLY crisp, unblurred text from this Pokémon card—never guess obscure
                         leading: imageUrl != null
                             ? ClipRRect(
                                 borderRadius: BorderRadius.circular(6),
-                                child: Image.network('$imageUrl/low.webp', width: 40, height: 55, fit: BoxFit.cover, errorBuilder: (c, e, s) => const Icon(Icons.style, color: Colors.white54)),
+                                child: Image.network(_resolveRemoteImageUrl(imageUrl) ?? '$imageUrl/low.webp', width: 40, height: 55, fit: BoxFit.cover, errorBuilder: (c, e, s) => const Icon(Icons.style, color: Colors.white54)),
                               )
                             : const Icon(Icons.style, color: Colors.white54),
                         title: Text(name, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14)),
@@ -519,6 +552,7 @@ Extract ONLY crisp, unblurred text from this Pokémon card—never guess obscure
     final cardDetail = await _tcgClient.getCardDetail(cardId) ?? cardData;
 
     final rawImageUrl = cardDetail['image'] ?? cardData['image'];
+    final remoteUrl = _resolveRemoteImageUrl(rawImageUrl);
     final resolvedName = (cardDetail['name'] ?? cardData['name'] ?? 'Unknown').toString().trim();
     final resolvedLocalId = (cardDetail['localId'] ?? cardData['localId'] ?? '').toString().trim();
     final setName = (cardDetail['set']?['name'] ??
@@ -534,12 +568,18 @@ Extract ONLY crisp, unblurred text from this Pokémon card—never guess obscure
     final normId = normalizeCardNumber(resolvedLocalId) ?? resolvedLocalId.toLowerCase();
     _sessionCardUids.add('${resolvedName.toLowerCase()}_$normId');
 
-    String localPath = rawImageUrl != null ? '$rawImageUrl/high.webp' : '';
-    try {
-      if (rawImageUrl != null) {
-        localPath = await _downloadOfficialImage(cardId, rawImageUrl.toString()) ?? localPath;
-      }
-    } catch (_) {}
+    String savedImagePath = remoteUrl ?? '';
+    if (remoteUrl != null) {
+      try {
+        final downloaded = await _downloadOfficialImage(cardId, remoteUrl);
+        if (downloaded != null && downloaded.isNotEmpty) {
+          final file = File(downloaded);
+          if (file.existsSync() && file.lengthSync() > 0) {
+            savedImagePath = downloaded;
+          }
+        }
+      } catch (_) {}
+    }
 
     late final CardItem cardToSave;
     setState(() {
@@ -558,7 +598,7 @@ Extract ONLY crisp, unblurred text from this Pokémon card—never guess obscure
           collectorNumber: resolvedLocalId,
           dexId: firstDex,
           variant: variantLabel,
-          localImagePath: localPath,
+          localImagePath: savedImagePath,
           priceUsd: price,
           quantity: 1,
           scannedAt: DateTime.now().millisecondsSinceEpoch,
@@ -606,16 +646,14 @@ Extract ONLY crisp, unblurred text from this Pokémon card—never guess obscure
 
   Future<String?> _downloadOfficialImage(String cardId, String imageUrl) async {
     try {
-      final cleanUrl = imageUrl.endsWith('/') ? imageUrl.substring(0, imageUrl.length - 1) : imageUrl;
-      final webpUrl = '$cleanUrl/high.webp';
-      var response = await http.get(Uri.parse(webpUrl)).timeout(const Duration(seconds: 8));
+      final resolvedUrl = _resolveRemoteImageUrl(imageUrl) ?? imageUrl;
+      final response = await http.get(Uri.parse(resolvedUrl)).timeout(const Duration(seconds: 8));
       if (response.statusCode == 200 && response.bodyBytes.isNotEmpty) {
         final docDir = await getApplicationDocumentsDirectory();
-        final relPath = 'cards/$cardId.webp';
-        final file = File('${docDir.path}/$relPath');
+        final file = File('${docDir.path}/cards/$cardId.webp');
         await file.parent.create(recursive: true);
         await file.writeAsBytes(response.bodyBytes);
-        return relPath;
+        return file.path;
       }
     } catch (_) {}
     return null;
