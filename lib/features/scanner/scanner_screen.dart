@@ -33,7 +33,6 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
   // Batch Session items & 3-step pipeline state
   final List<CardItem> _batchItems = [];
   final Set<String> _sessionCardUids = {};
-  final Set<String> _duplicateBatchKeys = {};
   String? _lastScannedUid;
   DateTime _lastScanHoldTime = DateTime.fromMillisecondsSinceEpoch(0);
 
@@ -383,51 +382,115 @@ Extract ONLY crisp, unblurred text from this Pokémon card—never guess obscure
         .map((c) => CardCandidate.fromMap(c))
         .toList();
 
-    final bestMatch = findBestCardMatch(
+    // 1. Check if we already have the exact same card in the batch or local DB
+    final existingMatch = _findExistingSameCard(
+      candidates,
+      cardName: query,
+      normalizedNumber: normScanNum,
+      hp: hp,
+      isGoldOrFullArt: isGoldOrFullArt,
+    );
+    if (existingMatch != null) {
+      await _handleBatchAutoUpload(
+        existingMatch.rawData,
+        isGoldOrFullArt: isGoldOrFullArt,
+      );
+      return;
+    }
+
+    // 2. Score candidates by collector number, attacks/abilities, HP, and subset prefix
+    CardCandidate? chosen = findBestCardMatch(
       candidates,
       scannedNumber: collectorNo,
       scannedHp: hp,
       scannedAbilitiesOrAttacks: attacks ?? const [],
     );
 
-    CardCandidate? resolvedMatch = bestMatch;
+    // 3. Deterministic fallback: pick best-scoring candidate even if score is low
+    // (NEVER open the variant picker modal)
+    chosen ??= _pickClosestFallback(
+      candidates,
+      normalizedNumber: normScanNum,
+      hp: hp,
+      isGoldOrFullArt: isGoldOrFullArt,
+    );
 
-    // Fallback 1: Direct normalized collector number match (e.g. "SV087/SV122" matches localId "SV087")
-    if (resolvedMatch == null && normScanNum != null && normScanNum.isNotEmpty) {
-      for (final candidate in candidates) {
-        final candNum = normalizeCardNumber(candidate.localId);
-        if (candNum == normScanNum) {
-          resolvedMatch = candidate;
-          break;
+    await _handleBatchAutoUpload(
+      chosen.rawData,
+      isGoldOrFullArt: isGoldOrFullArt,
+    );
+  }
+
+  CardCandidate? _findExistingSameCard(
+    List<CardCandidate> candidates, {
+    required String cardName,
+    required String? normalizedNumber,
+    required int? hp,
+    required bool isGoldOrFullArt,
+  }) {
+    final targetName = cardName.toLowerCase().trim();
+
+    // Check current batch items first
+    for (final item in _batchItems) {
+      final sameName = item.name.toLowerCase().trim() == targetName;
+      final itemNum = normalizeCardNumber(item.collectorNumber);
+      final sameNum = normalizedNumber != null &&
+          normalizedNumber.isNotEmpty &&
+          itemNum == normalizedNumber;
+
+      if (sameName && sameNum) {
+        for (final c in candidates) {
+          if (c.id == item.cardId || normalizeCardNumber(c.localId) == itemNum) {
+            return c;
+          }
         }
       }
     }
 
-    // Fallback 2: In batch mode, if HP matches and there's a clear single candidate, pick it automatically
-    if (resolvedMatch == null && hp != null) {
-      final hpMatches = candidates.where((c) => c.hp == hp).toList();
-      if (hpMatches.length == 1) {
-        resolvedMatch = hpMatches.first;
+    // If no collector number was read, match same name + HP if previously scanned
+    if ((normalizedNumber == null || normalizedNumber.isEmpty) && hp != null) {
+      for (final c in candidates) {
+        if (c.name.toLowerCase().trim() == targetName && c.hp == hp) {
+          final alreadyInBatch = _batchItems.any((b) => b.cardId == c.id);
+          if (alreadyInBatch) return c;
+        }
       }
     }
 
-    if (resolvedMatch != null) {
-      await _handleBatchAutoUpload(
-        resolvedMatch.rawData,
-        isGoldOrFullArt: isGoldOrFullArt,
-      );
-      return;
+    return null;
+  }
+
+  CardCandidate _pickClosestFallback(
+    List<CardCandidate> candidates, {
+    required String? normalizedNumber,
+    required int? hp,
+    required bool isGoldOrFullArt,
+  }) {
+    if (normalizedNumber != null && normalizedNumber.isNotEmpty) {
+      for (final c in candidates) {
+        if (normalizeCardNumber(c.localId) == normalizedNumber) {
+          return c;
+        }
+      }
     }
 
-    if (normScanNum == null && candidates.length == 1) {
-      await _handleBatchAutoUpload(
-        candidates.first.rawData,
-        isGoldOrFullArt: isGoldOrFullArt,
-      );
-      return;
+    if (hp != null) {
+      for (final c in candidates) {
+        if (c.hp == hp) return c;
+      }
     }
 
-    await _showVariantPickerModal(results);
+    // Prefer Shiny/Special/Full-Art variant if visual treatment looks special
+    if (isGoldOrFullArt) {
+      for (final c in candidates) {
+        final idStr = '${c.id} ${c.localId}'.toLowerCase();
+        if (idStr.contains('sv') || idStr.contains('tg') || idStr.contains('gg')) {
+          return c;
+        }
+      }
+    }
+
+    return candidates.first;
   }
 
   String? _resolveRemoteImageUrl(dynamic rawImage) {
@@ -450,98 +513,12 @@ Extract ONLY crisp, unblurred text from this Pokémon card—never guess obscure
     final key = '${name.toLowerCase()}_$normId';
 
     if (_sessionCardUids.contains(key)) {
-      _duplicateBatchKeys.add(key);
-      final rawImg = cardData['image'];
-      final fallbackUrl = _resolveRemoteImageUrl(rawImg) ?? '';
-      setState(() {
-        _lastRecognizedToastCard = CardItem(
-          cardId: (cardData['id'] ?? key).toString(),
-          name: name,
-          setName: (cardData['set']?['name'] ?? cardData['setName'] ?? 'Special Set').toString(),
-          collectorNumber: localId,
-          variant: isGoldOrFullArt ? 'Special / Foil' : 'Normal',
-          localImagePath: fallbackUrl,
-          priceUsd: _extractPrice(cardData, 'Normal'),
-          quantity: 1,
-          scannedAt: DateTime.now().millisecondsSinceEpoch,
-        );
-      });
-      _showToastBanner(message: 'Duplicate skipped: $name ($localId) already in batch');
+      await _processSelectedCard(cardData, isGoldOrFullArt: isGoldOrFullArt);
       return;
     }
 
     _sessionCardUids.add(key);
     await _processSelectedCard(cardData, isGoldOrFullArt: isGoldOrFullArt);
-  }
-
-  Future<void> _showVariantPickerModal(List<dynamic> cards) async {
-    if (!mounted) return;
-    final chosen = await showModalBottomSheet<Map<String, dynamic>>(
-      context: context,
-      backgroundColor: const Color(0xFF17171A),
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-        side: BorderSide(color: Color(0xFF2A2A30), width: 2.0),
-      ),
-      builder: (ctx) {
-        return Container(
-          constraints: BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.7),
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const Text(
-                'Select Exact Card Variant / Set',
-                style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
-              ),
-              const SizedBox(height: 12),
-              Expanded(
-                child: ListView.builder(
-                  itemCount: cards.length,
-                  itemBuilder: (context, index) {
-                    final card = cards[index] as Map<String, dynamic>;
-                    final name = card['name'] ?? 'Unknown';
-                    final setName = card['set']?['name'] ?? 'Set ---';
-                    final localId = card['localId'] ?? '';
-                    final imageUrl = card['image'];
-                    final price = _extractPrice(card, 'Normal');
-
-                    return Container(
-                      margin: const EdgeInsets.only(bottom: 10),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF0E0E10),
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(color: const Color(0xFF2A2A30), width: 1.5),
-                      ),
-                      child: ListTile(
-                        leading: imageUrl != null
-                            ? ClipRRect(
-                                borderRadius: BorderRadius.circular(6),
-                                child: Image.network(_resolveRemoteImageUrl(imageUrl) ?? '$imageUrl/low.webp', width: 40, height: 55, fit: BoxFit.cover, errorBuilder: (c, e, s) => const Icon(Icons.style, color: Colors.white54)),
-                              )
-                            : const Icon(Icons.style, color: Colors.white54),
-                        title: Text(name, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14)),
-                        subtitle: Text('$setName • No. $localId', style: const TextStyle(color: Colors.white70, fontSize: 12)),
-                        trailing: Text(
-                          price != null ? '\$${price.toStringAsFixed(2)}' : 'N/A',
-                          style: const TextStyle(color: Color(0xFF7CFFB2), fontWeight: FontWeight.bold, fontFamily: 'monospace', fontSize: 13),
-                        ),
-                        onTap: () => Navigator.pop(ctx, card),
-                      ),
-                    );
-                  },
-                ),
-              ),
-            ],
-          ),
-        );
-      },
-    );
-
-    if (chosen != null && mounted) {
-      await _handleBatchAutoUpload(chosen);
-    }
   }
 
   Future<void> _processSelectedCard(
@@ -612,7 +589,7 @@ Extract ONLY crisp, unblurred text from this Pokémon card—never guess obscure
     _showToastBanner();
   }
 
-  void _showToastBanner({String? message}) {
+  void _showToastBanner() {
     _toastTimer?.cancel();
     setState(() {});
     _toastTimer = Timer(const Duration(seconds: 3), () {
