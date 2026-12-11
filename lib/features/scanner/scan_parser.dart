@@ -73,6 +73,117 @@ class BoundingBoxOverlapHelper {
   }
 }
 
+class CardCandidate {
+  final String id;
+  final String name;
+  final String? localId;
+  final int? hp;
+  final List<String> abilities;
+  final List<String> attacks;
+  final Map<String, dynamic> rawData;
+
+  const CardCandidate({
+    required this.id,
+    required this.name,
+    this.localId,
+    this.hp,
+    this.abilities = const [],
+    this.attacks = const [],
+    required this.rawData,
+  });
+
+  factory CardCandidate.fromMap(Map<String, dynamic> map) {
+    final List<String> abs = [];
+    if (map['abilities'] is List) {
+      for (final a in map['abilities']) {
+        if (a is Map && a['name'] != null) {
+          abs.add(a['name'].toString());
+        } else if (a is String) {
+          abs.add(a);
+        }
+      }
+    }
+    final List<String> atts = [];
+    if (map['attacks'] is List) {
+      for (final at in map['attacks']) {
+        if (at is Map && at['name'] != null) {
+          atts.add(at['name'].toString());
+        } else if (at is String) {
+          atts.add(at);
+        }
+      }
+    }
+
+    return CardCandidate(
+      id: map['id']?.toString() ?? '',
+      name: map['name']?.toString() ?? '',
+      localId: map['localId']?.toString(),
+      hp: map['hp'] is int ? map['hp'] : int.tryParse(map['hp']?.toString() ?? ''),
+      abilities: abs,
+      attacks: atts,
+      rawData: map,
+    );
+  }
+}
+
+String? normalizeCardNumber(String? raw) {
+  if (raw == null || raw.trim().isEmpty) return null;
+  final left = raw.toUpperCase().split('/').first.trim();
+  final match = RegExp(r'^([A-Z]*)0*([0-9]+[A-Z]?)$').firstMatch(left);
+  if (match == null) return left;
+  return '${match.group(1)}${match.group(2)}';
+}
+
+CardCandidate? findBestCardMatch(
+  List<CardCandidate> candidates, {
+  required String? scannedNumber,
+  required int? scannedHp,
+  required List<String> scannedAbilitiesOrAttacks,
+}) {
+  if (candidates.isEmpty) return null;
+
+  final normScanNum = normalizeCardNumber(scannedNumber);
+  final normMoves = scannedAbilitiesOrAttacks.map((s) => s.toLowerCase().trim()).toSet();
+
+  CardCandidate? best;
+  int bestScore = -1;
+
+  for (final card in candidates) {
+    int score = 0;
+    final normCardNum = normalizeCardNumber(card.localId);
+
+    // 1. Collector number match (strongest signal when present)
+    if (normScanNum != null && normScanNum.isNotEmpty) {
+      if (normCardNum == normScanNum) {
+        score += 100;
+      } else {
+        score -= 60; // Penalize wrong number so 085 doesn't beat SV087
+      }
+    }
+
+    // 2. Ability / Attack names match
+    final cardMoveNames = {
+      ...card.abilities.map((a) => a.toLowerCase().trim()),
+      ...card.attacks.map((a) => a.toLowerCase().trim()),
+    };
+    final overlap = cardMoveNames.intersection(normMoves).length;
+    score += overlap * 40;
+
+    // 3. HP match
+    if (scannedHp != null && card.hp == scannedHp) {
+      score += 15;
+    }
+
+    if (score > bestScore) {
+      bestScore = score;
+      best = card;
+    }
+  }
+
+  // Require strong evidence (e.g., matching number OR matching ability/attack)
+  return bestScore >= 40 ? best : null;
+}
+
 class ScanResult {
   final String cardUid;
   final String name;

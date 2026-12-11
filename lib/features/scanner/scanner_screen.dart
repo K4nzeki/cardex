@@ -297,11 +297,15 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
 
   Future<Map<String, dynamic>?> _callVisionApiFallback(CameraImage image) async {
     const visionPrompt = '''
-You are a Pokémon TCG Pokédex card scanner. Scan ONLY crisp, unblurred parts of the Pokémon card—never guess or hallucinate text under foil glare, blur, or obstruction.
-Strict Rules:
-- Output null for collector_number whenever any digit, letter prefix, or slash in the bottom-left or bottom-right corner is uncertain or obscured by foil glare.
-- Extract exact card title, card_treatment (standard, gold_secret_rare, full_art, shiny_vault, rainbow_rare, alt_art), hp, and visible attacks.
-- Return valid JSON only.
+Extract ONLY crisp, unblurred text from this Pokémon card—never guess obscured text. Return ONLY valid JSON:
+{
+  "name": "exact Pokémon name including stage/suffix",
+  "hp": 120,
+  "abilities_and_attacks": ["Steely Spirit", "Metal Claw"],
+  "collector_number": "exact bottom number including prefixes like SV087/SV122, TG05/TG30, or 085/159, or null if blurry",
+  "card_treatment": "standard",
+  "confidence": 0.95
+}
 ''';
     try {
       if (visionPrompt.isEmpty) return null;
@@ -309,24 +313,6 @@ Strict Rules:
     } catch (_) {
       return null;
     }
-  }
-
-  String _normalizeNumber(String numStr) {
-    final cleaned = numStr.trim().toUpperCase();
-    if (cleaned.startsWith('SV') || cleaned.startsWith('TG') || cleaned.startsWith('GG') || cleaned.startsWith('RC') || cleaned.startsWith('SWSH') || cleaned.startsWith('SVP') || cleaned.startsWith('SL') || cleaned.startsWith('H')) {
-      return cleaned.replaceAll(' ', '');
-    }
-    final parts = cleaned.split('/');
-    if (parts.isNotEmpty) {
-      final leftNum = int.tryParse(parts[0].replaceAll(RegExp(r'[^0-9]'), ''));
-      if (leftNum != null) {
-        if (parts.length > 1) {
-          return '$leftNum/${parts[1].trim()}';
-        }
-        return leftNum.toString();
-      }
-    }
-    return cleaned;
   }
 
   Future<void> onCardScanned(ScanResult result) async {
@@ -349,7 +335,7 @@ Strict Rules:
       setState(() => _isBorderGreen = false);
     }
 
-    // 2 & 3. Execute lookup, duplicate check, and batch auto-upload
+    // 2 & 3. Execute strict scoring match and batch auto-upload
     final isGoldOrFullArt = result.cardTreatment == 'gold_secret_rare' ||
         result.cardTreatment == 'full_art' ||
         result.cardTreatment == 'alt_art' ||
@@ -385,39 +371,27 @@ Strict Rules:
 
     if (results.isEmpty) return;
 
-    List<dynamic> matches = results;
+    final candidates = results.map((c) => CardCandidate.fromMap(c as Map<String, dynamic>)).toList();
 
-    // 1. Narrow down by collector number if valid and not null
-    if (collectorNo != null && collectorNo.isNotEmpty && matches.length > 1) {
-      final targetNum = _normalizeNumber(collectorNo);
-      final numMatches = matches.where((c) {
-        final localId = c['localId']?.toString() ?? '';
-        return _normalizeNumber(localId) == targetNum || localId.toLowerCase().contains(collectorNo.toLowerCase());
-      }).toList();
-      if (numMatches.isNotEmpty) {
-        matches = numMatches;
-      }
-    }
+    // Strict Scoring Match via findBestCardMatch
+    final bestMatch = findBestCardMatch(
+      candidates,
+      scannedNumber: collectorNo,
+      scannedHp: hp,
+      scannedAbilitiesOrAttacks: attacks ?? [],
+    );
 
-    // 2. Narrow down by visual variant / rarity if multiple matches
-    if (isGoldOrFullArt && matches.length > 1) {
-      final artMatches = matches.where((c) {
-        final name = (c['name'] ?? '').toString().toLowerCase();
-        return name.contains('gold') || name.contains('secret') || name.contains('alt') || name.contains('full') || name.contains('vmax') || name.contains('vstar');
-      }).toList();
-      if (artMatches.isNotEmpty) {
-        matches = artMatches;
-      }
-    }
-
-    // 3. AUTO-UPLOAD if narrowed to 1 match or top match
-    if (matches.length == 1 || matches.isNotEmpty) {
-      final selected = matches.first as Map<String, dynamic>;
-      await _handleBatchAutoUpload(selected);
+    if (bestMatch != null) {
+      await _handleBatchAutoUpload(bestMatch.rawData);
       return;
     }
 
-    await _showVariantPickerModal(matches);
+    // Guard against saving low-confidence or mismatched cards
+    if (results.length == 1) {
+      await _handleBatchAutoUpload(results.first as Map<String, dynamic>);
+    } else {
+      await _showVariantPickerModal(results);
+    }
   }
 
   Future<void> _handleBatchAutoUpload(Map<String, dynamic> cardData) async {
