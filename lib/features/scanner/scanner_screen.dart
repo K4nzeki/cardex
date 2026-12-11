@@ -326,6 +326,7 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
       }
     } catch (e) {
       debugPrint('Scanner processing error: $e');
+      _hint.value = 'Error: $e';
     } finally {
       _isBusy = false;
     }
@@ -446,7 +447,16 @@ Extract ONLY crisp, unblurred text from this Pokémon card—never guess obscure
       scannedAbilitiesOrAttacks: attacks ?? const [],
     );
 
-    if (chosen == null) return;
+    // Fallback: strict match found nothing (brief TCGdex results carry no moves/HP).
+    // Prefer same number, then same name; flag it as a guess.
+    if (chosen == null) {
+      final n = normalizeCardName(query);
+      final sameName = candidates.where((c) => normalizeCardName(c.name) == n).toList();
+      final pool = sameName.isNotEmpty ? sameName : candidates;
+      chosen = pool.where((c) => normScanNum != null && normalizeCardNumber(c.localId) == normScanNum).firstOrNull ??
+          pool.first;
+      _hint.value = 'Guess: ${chosen.name} ${chosen.localId ?? ''}';
+    }
 
     await _handleBatchAutoUpload(
       chosen.rawData,
@@ -539,7 +549,7 @@ Extract ONLY crisp, unblurred text from this Pokémon card—never guess obscure
             cardDetail['setName'] ??
             'Special Set')
         .toString();
-    final firstDex = (cardDetail['dexId'] as List?)?.first as int?;
+    final firstDex = (cardDetail['dexId'] as List?)?.firstOrNull as int?;
     final variantLabel = isGoldOrFullArt ? 'Special / Foil' : 'Normal';
     final price =
         _extractPrice(cardDetail, variantLabel) ?? _extractPrice(cardData, variantLabel);

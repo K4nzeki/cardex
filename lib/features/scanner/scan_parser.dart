@@ -147,7 +147,7 @@ CardCandidate? findBestCardMatch(
 
   final normScanNum = normalizeCardNumber(scannedNumber);
   final normMoves = scannedAbilitiesOrAttacks.map((s) => s.toLowerCase().trim()).toSet();
-  final normScanName = _normalizeCardName(scannedName);
+  final normScanName = normalizeCardName(scannedName);
 
   CardCandidate? best;
   int bestScore = -1;
@@ -155,7 +155,7 @@ CardCandidate? findBestCardMatch(
   var matchingNameCount = 0;
 
   for (final card in candidates) {
-    if (normScanName != null && _normalizeCardName(card.name) != normScanName) {
+    if (normScanName != null && normalizeCardName(card.name) != normScanName) {
       continue;
     }
     matchingNameCount++;
@@ -206,7 +206,7 @@ CardCandidate? findBestCardMatch(
   return hasExactNumber || hasMoveEvidence || hasUniqueNameEvidence ? best : null;
 }
 
-String? _normalizeCardName(String? name) {
+String? normalizeCardName(String? name) {
   if (name == null || name.trim().isEmpty) return null;
   return name
       .toLowerCase()
@@ -412,7 +412,7 @@ class ScanLockDetector {
   final List<String?> _recentKeys = [];
 
   bool processFrame(CardTextParserResult result) {
-    final key = result.isValid ? _normalizeCardName(result.name) : null;
+    final key = result.isValid ? normalizeCardName(result.name) : null;
     _recentKeys.add(key);
     if (_recentKeys.length > 5) _recentKeys.removeAt(0);
 
