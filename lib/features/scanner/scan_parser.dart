@@ -303,6 +303,14 @@ class CardTextParser {
   static String? sanitizeCollectorNumber(String? raw) {
     if (raw == null || raw.trim().isEmpty) return null;
 
+    // Clean read first: the repair steps below can glue stray symbol digits onto the number
+    // (e.g. "E 6 009/163" -> "6009/163").
+    final direct = RegExp(
+      r'(?<!\d)((?:SV|TG|GG|SWSH|RC|SVP)?\d{1,4})\s*/\s*((?:SV|TG|GG|SWSH|RC)?\d{1,4})(?!\d)',
+      caseSensitive: false,
+    ).firstMatch(raw);
+    if (direct != null) return '${direct.group(1)}/${direct.group(2)}'.toUpperCase();
+
     var cleaned = raw.trim();
 
     // Strip regulation mark or OCR noise prefix (e.g. E, D, F, G, I, MW, M, MM, W) before numbers or set codes

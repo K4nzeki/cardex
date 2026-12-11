@@ -447,19 +447,33 @@ Extract ONLY crisp, unblurred text from this Pokémon card—never guess obscure
       scannedAbilitiesOrAttacks: attacks ?? const [],
     );
 
-    // Fallback: strict match found nothing (brief TCGdex results carry no moves/HP).
-    // Prefer same number, then same name; flag it as a guess.
+    // Strict match was ambiguous (same name+number in several sets). Never guess without a
+    // number; break ties by the printed set total (009/163 -> set with 163 cards).
     if (chosen == null) {
       final n = normalizeCardName(query);
       final sameName = candidates.where((c) => normalizeCardName(c.name) == n).toList();
-      final pool = sameName.isNotEmpty ? sameName : candidates;
-      chosen = pool.where((c) => normScanNum != null && normalizeCardNumber(c.localId) == normScanNum).firstOrNull ??
-          pool.first;
-      _hint.value = 'Guess: ${chosen.name} ${chosen.localId ?? ''}';
+      final byNum = (sameName.isNotEmpty ? sameName : candidates)
+          .where((c) => normScanNum != null && normalizeCardNumber(c.localId) == normScanNum)
+          .toList();
+      if (byNum.isEmpty) {
+        _hint.value = 'No match: $query ${collectorNo ?? '(number not read)'}';
+        return;
+      }
+      chosen = byNum.first;
+      final total = int.tryParse(RegExp(r'/\D*0*(\d+)').firstMatch(collectorNo ?? '')?.group(1) ?? '');
+      if (total != null && byNum.length > 1) {
+        for (final c in byNum) {
+          final d = await _tcgClient.getCardDetail(c.id);
+          if (d?['set']?['cardCount']?['official'] == total) {
+            chosen = c;
+            break;
+          }
+        }
+      }
     }
 
     await _handleBatchAutoUpload(
-      chosen.rawData,
+      chosen!.rawData,
       isGoldOrFullArt: isGoldOrFullArt,
     );
   }
