@@ -270,16 +270,20 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
 
       if (finalParsed.isValid && finalParsed.name != null) {
         final cardName = finalParsed.name!;
-        final collectorNum = finalParsed.collectorNumber;
-        final cardUid = ScanResult.generateUid(cardName, collectorNum, null, []);
+        final collectorNum = CardTextParser.sanitizeCollectorNumber(finalParsed.collectorNumber);
+        final hp = finalParsed.hp;
+        final attacks = finalParsed.attacks;
+        final cardUid = ScanResult.generateUid(cardName, collectorNum, hp, attacks);
 
         final scanResult = ScanResult(
           cardUid: cardUid,
           name: cardName,
           collectorNumber: collectorNum,
           cardTreatment: 'standard',
+          hp: hp,
+          attacks: attacks,
           autoCommit: cardName.isNotEmpty,
-          confidence: 0.96,
+          confidence: collectorNum != null ? 0.96 : 0.82,
         );
 
         await onCardScanned(scanResult);
@@ -293,12 +297,11 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
 
   Future<Map<String, dynamic>?> _callVisionApiFallback(CameraImage image) async {
     const visionPrompt = '''
-Scan ONLY crisp, unblurred parts of the Pokémon card—never guess obscured text. Extract:
-- name: exact card title (e.g., Urn of Vitality, Lapras V, Ditto V)
-- collector_number: exact bottom number including any letter prefix (139/163, 229/198, SV118/SV122, TG05/TG30). Output null if blurry.
-- card_treatment: classify visual border/foil style as one of: standard, gold_secret_rare, full_art, shiny_vault, rainbow_rare, or alt_art.
-- confidence: 0.0 to 1.0.
-Return ONLY valid JSON.
+You are a Pokémon TCG Pokédex card scanner. Scan ONLY crisp, unblurred parts of the Pokémon card—never guess or hallucinate text under foil glare, blur, or obstruction.
+Strict Rules:
+- Output null for collector_number whenever any digit, letter prefix, or slash in the bottom-left or bottom-right corner is uncertain or obscured by foil glare.
+- Extract exact card title, card_treatment (standard, gold_secret_rare, full_art, shiny_vault, rainbow_rare, alt_art), hp, and visible attacks.
+- Return valid JSON only.
 ''';
     try {
       if (visionPrompt.isEmpty) return null;
@@ -355,15 +358,17 @@ Return ONLY valid JSON.
     await _executeCardSearchAndSave(
       result.name,
       result.collectorNumber,
+      hp: result.hp,
+      attacks: result.attacks,
       isGoldOrFullArt: isGoldOrFullArt,
     );
   }
 
-  Future<void> _executeCardSearchAndSave(String cardName, String? collectorNo, {bool isGoldOrFullArt = false}) async {
+  Future<void> _executeCardSearchAndSave(String cardName, String? collectorNo, {int? hp, List<String>? attacks, bool isGoldOrFullArt = false}) async {
     final searchQuery = cardName;
     if (searchQuery.isEmpty) return;
 
-    final cacheKey = '$cardName|$collectorNo';
+    final cacheKey = '$cardName|$collectorNo|$hp';
     List<dynamic> results = [];
 
     if (_lookupCache.containsKey(cacheKey)) {
@@ -382,8 +387,8 @@ Return ONLY valid JSON.
 
     List<dynamic> matches = results;
 
-    // 2. Narrow down by collector number (normalize number, strip leading zeros, keep letters)
-    if (collectorNo != null && matches.length > 1) {
+    // 1. Narrow down by collector number if valid and not null
+    if (collectorNo != null && collectorNo.isNotEmpty && matches.length > 1) {
       final targetNum = _normalizeNumber(collectorNo);
       final numMatches = matches.where((c) {
         final localId = c['localId']?.toString() ?? '';
@@ -394,7 +399,7 @@ Return ONLY valid JSON.
       }
     }
 
-    // 3. Narrow down by visual variant / rarity if multiple matches
+    // 2. Narrow down by visual variant / rarity if multiple matches
     if (isGoldOrFullArt && matches.length > 1) {
       final artMatches = matches.where((c) {
         final name = (c['name'] ?? '').toString().toLowerCase();
@@ -405,14 +410,13 @@ Return ONLY valid JSON.
       }
     }
 
-    // 4. AUTO-UPLOAD if narrowed to 1 match or top match in Batch Mode
+    // 3. AUTO-UPLOAD if narrowed to 1 match or top match
     if (matches.length == 1 || matches.isNotEmpty) {
       final selected = matches.first as Map<String, dynamic>;
       await _handleBatchAutoUpload(selected);
       return;
     }
 
-    // Only open bottom sheet if genuinely ambiguous
     await _showVariantPickerModal(matches);
   }
 

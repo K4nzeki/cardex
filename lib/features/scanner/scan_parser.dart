@@ -1,5 +1,4 @@
 import 'dart:math' as math;
-import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 
 class StageLatencyMetrics {
@@ -114,9 +113,17 @@ class ScanResult {
 class CardTextParserResult {
   final String? name;
   final String? collectorNumber;
+  final int? hp;
+  final List<String> attacks;
   final List<String> rawLines;
 
-  const CardTextParserResult({this.name, this.collectorNumber, this.rawLines = const []});
+  const CardTextParserResult({
+    this.name,
+    this.collectorNumber,
+    this.hp,
+    this.attacks = const [],
+    this.rawLines = const [],
+  });
 
   bool get isValid => name != null && name!.isNotEmpty;
 
@@ -128,6 +135,8 @@ class CardTextParser {
     r'\b([A-Z]{0,4}\s*\d{1,4}\s*/\s*[A-Z]{0,4}\s*\d{1,4}|(SWSH|SV|TG|GG|RC|SVP|SM|XY|BW|SL|H)\s*\d{1,4})\b',
     caseSensitive: false,
   );
+
+  static final RegExp hpRegex = RegExp(r'\b(?:HP\s*(\d{2,3})|(\d{2,3})\s*HP)\b', caseSensitive: false);
 
   static final List<String> noiseKeywords = [
     'evolves from',
@@ -147,19 +156,39 @@ class CardTextParser {
     'ability',
   ];
 
+  static String? sanitizeCollectorNumber(String? raw) {
+    if (raw == null || raw.isEmpty) return null;
+    final cleaned = raw.trim();
+    final match = collectorNumberRegex.firstMatch(cleaned);
+    if (match != null) {
+      final sanitized = match.group(0)?.replaceAll(' ', '') ?? '';
+      debugPrint('OCR Sanitizer -> Raw: "$raw" | Sanitized Collector No: "$sanitized"');
+      return sanitized;
+    }
+    debugPrint('OCR Sanitizer -> Raw: "$raw" | Sanitized Collector No: null (Rejected as noise)');
+    return null;
+  }
+
   static CardTextParserResult parse(List<String> lines) {
     String? collectorNumber;
     String? name;
+    int? hp;
+    final List<String> attacks = [];
 
     for (final rawLine in lines) {
       final line = rawLine.trim();
       if (line.isEmpty) continue;
 
-      if (collectorNumber == null && collectorNumberRegex.hasMatch(line)) {
-        final match = collectorNumberRegex.firstMatch(line)?.group(0);
+      if (hp == null && hpRegex.hasMatch(line)) {
+        final match = hpRegex.firstMatch(line);
         if (match != null) {
-          collectorNumber = match.replaceAll(' ', '');
+          final hpStr = match.group(1) ?? match.group(2);
+          hp = int.tryParse(hpStr ?? '');
         }
+      }
+
+      if (collectorNumber == null && collectorNumberRegex.hasMatch(line)) {
+        collectorNumber = sanitizeCollectorNumber(line);
         continue;
       }
 
@@ -169,6 +198,10 @@ class CardTextParser {
       }
 
       if (RegExp(r'\s+\d+$').hasMatch(line)) {
+        final attackName = line.replaceAll(RegExp(r'\s+\d+$'), '').trim();
+        if (attackName.length >= 3) {
+          attacks.add(attackName);
+        }
         continue;
       }
 
@@ -180,7 +213,13 @@ class CardTextParser {
       }
     }
 
-    return CardTextParserResult(name: name, collectorNumber: collectorNumber, rawLines: lines);
+    return CardTextParserResult(
+      name: name,
+      collectorNumber: collectorNumber,
+      hp: hp,
+      attacks: attacks,
+      rawLines: lines,
+    );
   }
 
   static String? cleanName(String text) {
