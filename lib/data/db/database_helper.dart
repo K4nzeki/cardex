@@ -22,12 +22,13 @@ class DatabaseHelper {
 
     final db = await openDatabase(
       path,
-      version: 2,
+      version: 3,
       onCreate: _createDB,
       onUpgrade: _onUpgrade,
     );
 
     await seedDemoCardsIfEmptyWithDb(db);
+    await seedDemoWishlistIfEmptyWithDb(db);
     return db;
   }
 
@@ -49,9 +50,24 @@ class DatabaseHelper {
       )
     ''');
 
+    await db.execute('''
+      CREATE TABLE wishlist (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        card_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        set_name TEXT,
+        collector_number TEXT,
+        price_usd REAL,
+        image_url TEXT,
+        added_at INTEGER NOT NULL,
+        UNIQUE(card_id)
+      )
+    ''');
+
     await db.execute('CREATE INDEX idx_scanned_at ON cards(scanned_at);');
     await db.execute('CREATE INDEX idx_price_usd ON cards(price_usd);');
     await db.execute('CREATE INDEX idx_dex_id ON cards(dex_id);');
+    await db.execute('CREATE INDEX idx_wishlist_added ON wishlist(added_at);');
   }
 
   Future<void> seedDemoCardsIfEmptyWithDb(Database db) async {
@@ -142,10 +158,69 @@ class DatabaseHelper {
     } catch (_) {}
   }
 
+  Future<void> seedDemoWishlistIfEmptyWithDb(Database db) async {
+    try {
+      final count = Sqflite.firstIntValue(await db.rawQuery('SELECT COUNT(*) FROM wishlist')) ?? 0;
+      if (count == 0) {
+        final demoWishlist = [
+          {
+            'card_id': 'swsh12-186-wish',
+            'name': 'Lugia V (Alternate Art)',
+            'set_name': 'Silver Tempest',
+            'collector_number': '186/195',
+            'price_usd': 145.00,
+            'image_url': 'https://images.tcgdex.net/en/swsh/swsh12/186/high.webp',
+            'added_at': DateTime.now().millisecondsSinceEpoch - 86400000 * 2,
+          },
+          {
+            'card_id': 'swsh7-194-wish',
+            'name': 'Rayquaza V (Alternate Art)',
+            'set_name': 'Evolving Skies',
+            'collector_number': '194/203',
+            'price_usd': 120.00,
+            'image_url': 'https://images.tcgdex.net/en/swsh/swsh7/194/high.webp',
+            'added_at': DateTime.now().millisecondsSinceEpoch - 86400000 * 1,
+          },
+          {
+            'card_id': 'swsh8-269-wish',
+            'name': 'Mew VMAX (Alternate Art)',
+            'set_name': 'Fusion Strike',
+            'collector_number': '269/264',
+            'price_usd': 95.00,
+            'image_url': 'https://images.tcgdex.net/en/swsh/swsh8/269/high.webp',
+            'added_at': DateTime.now().millisecondsSinceEpoch,
+          },
+        ];
+
+        for (final item in demoWishlist) {
+          try {
+            await db.insert('wishlist', item, conflictAlgorithm: ConflictAlgorithm.ignore);
+          } catch (_) {}
+        }
+      }
+    } catch (_) {}
+  }
+
   Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
     if (oldVersion < 2) {
       await db.execute('ALTER TABLE cards ADD COLUMN dex_id INTEGER;');
       await db.execute('CREATE INDEX idx_dex_id ON cards(dex_id);');
+    }
+    if (oldVersion < 3) {
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS wishlist (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          card_id TEXT NOT NULL,
+          name TEXT NOT NULL,
+          set_name TEXT,
+          collector_number TEXT,
+          price_usd REAL,
+          image_url TEXT,
+          added_at INTEGER NOT NULL,
+          UNIQUE(card_id)
+        )
+      ''');
+      await db.execute('CREATE INDEX IF NOT EXISTS idx_wishlist_added ON wishlist(added_at);');
     }
   }
 
@@ -214,6 +289,21 @@ class DatabaseHelper {
       return CardItem.fromMap(result.first);
     }
     return null;
+  }
+
+  Future<List<Map<String, dynamic>>> getWishlistCards() async {
+    final db = await database;
+    return await db.query('wishlist', orderBy: 'added_at DESC');
+  }
+
+  Future<int> insertWishlistCard(Map<String, dynamic> card) async {
+    final db = await database;
+    return await db.insert('wishlist', card, conflictAlgorithm: ConflictAlgorithm.replace);
+  }
+
+  Future<void> deleteWishlistCard(int id) async {
+    final db = await database;
+    await db.delete('wishlist', where: 'id = ?', whereArgs: [id]);
   }
 
   Future<void> backfillDexIds(TCGdexClient tcgClient) async {

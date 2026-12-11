@@ -1,3 +1,4 @@
+import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:cardex/features/scanner/scan_parser.dart';
 
@@ -61,6 +62,33 @@ void main() {
       detector.reset();
 
       expect(detector.processFrame(result), isFalse);
+    });
+  });
+
+  group('ImageSharpnessEvaluator & BoundingBoxOverlapHelper Tests', () {
+    test('Computes IoU correctly for overlapping boxes', () {
+      final boxA = [0.0, 0.0, 100.0, 100.0];
+      final boxB = [50.0, 50.0, 150.0, 150.0];
+      final iou = BoundingBoxOverlapHelper.computeIoU(boxA, boxB);
+      expect(iou, greaterThan(0.0));
+      expect(iou, lessThan(1.0));
+    });
+
+    test('Computes Laplacian variance sharpness on dummy bytes', () {
+      final width = 64;
+      final height = 64;
+      final dummyBytes = Uint8List(width * height);
+      for (int y = 0; y < height; y++) {
+        for (int x = 0; x < width; x++) {
+          if (x > 10 && x < 50 && y > 10 && y < 50) {
+            dummyBytes[y * width + x] = 255;
+          } else {
+            dummyBytes[y * width + x] = 0;
+          }
+        }
+      }
+      final variance = ImageSharpnessEvaluator.computeLaplacianVariance(dummyBytes, width, height);
+      expect(variance, greaterThan(0.0));
     });
   });
 }

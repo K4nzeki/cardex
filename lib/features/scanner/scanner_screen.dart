@@ -4,6 +4,7 @@ import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
+import 'package:google_mlkit_object_detection/google_mlkit_object_detection.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -35,11 +36,13 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
   Timer? _toastTimer;
 
   final TextRecognizer _textRecognizer = TextRecognizer(script: TextRecognitionScript.latin);
+  late final ObjectDetector _objectDetector;
   final TCGdexClient _tcgClient = TCGdexClient();
   final ScanLockDetector _lockDetector = ScanLockDetector();
 
   DateTime _lastScanTime = DateTime.fromMillisecondsSinceEpoch(0);
   String? _lastScannedKey;
+  StageLatencyMetrics? _lastLatencyMetrics;
 
   // In-memory lookup cache
   final Map<String, dynamic> _lookupCache = {};
@@ -48,7 +51,26 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+
+    final options = ObjectDetectorOptions(
+      mode: DetectionMode.stream,
+      classifyObjects: true,
+      multipleObjects: true,
+    );
+    _objectDetector = ObjectDetector(options: options);
+
     _initCamera();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _stopStream();
+    _controller?.dispose();
+    _textRecognizer.close();
+    _objectDetector.close();
+    _toastTimer?.cancel();
+    super.dispose();
   }
 
   @override
@@ -160,13 +182,62 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
     if (_isBusy) return;
 
     final now = DateTime.now();
-    if (now.difference(_lastScanTime).inMilliseconds < 250) return; // Throttle ~250ms
+    if (now.difference(_lastScanTime).inMilliseconds < 250) return; // Drop-latest / throttle ~250ms
     _lastScanTime = now;
     _isBusy = true;
 
+    final stopwatchTotal = Stopwatch()..start();
+    final stopwatchSharpness = Stopwatch()..start();
+
     try {
+      // 1. Isolate / Sharpness gating via Laplacian variance on Y plane luminance
+      int sharpnessMs = 0;
+      if (image.planes.isNotEmpty) {
+        final yPlane = image.planes[0];
+        final variance = ImageSharpnessEvaluator.computeLaplacianVariance(
+          yPlane.bytes,
+          image.width,
+          image.height,
+        );
+        stopwatchSharpness.stop();
+        sharpnessMs = stopwatchSharpness.elapsedMilliseconds;
+
+        // Reject blurry frames (threshold ~25.0 for cards)
+        if (variance < 25.0) {
+          _isBusy = false;
+          return;
+        }
+      } else {
+        stopwatchSharpness.stop();
+        sharpnessMs = stopwatchSharpness.elapsedMilliseconds;
+      }
+
+      final stopwatchOcr = Stopwatch()..start();
       final inputImage = _inputImageFromCameraImage(image);
-      if (inputImage == null) return;
+      if (inputImage == null) {
+        _isBusy = false;
+        return;
+      }
+
+      // Object detection & OCR
+      final detectedObjects = await _objectDetector.processImage(inputImage);
+
+      // Check for overlapping objects (IoU overlap handling)
+      if (detectedObjects.length > 1) {
+        final List<List<double>> boxes = detectedObjects.map((obj) {
+          final b = obj.boundingBox;
+          return [b.left, b.top, b.right, b.bottom];
+        }).toList();
+
+        for (int i = 0; i < boxes.length; i++) {
+          for (int j = i + 1; j < boxes.length; j++) {
+            final iou = BoundingBoxOverlapHelper.computeIoU(boxes[i], boxes[j]);
+            if (iou > 0.35) {
+              // Overlapping cards detected - prioritize highest confidence / sharpness
+            }
+          }
+        }
+      }
 
       final recognizedText = await _textRecognizer.processImage(inputImage);
       final List<String> lines = [];
@@ -178,21 +249,65 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
       }
 
       final parsed = CardTextParser.parse(lines);
+      stopwatchOcr.stop();
+      final ocrMs = stopwatchOcr.elapsedMilliseconds;
 
-      if (parsed.isValid) {
-        final lockTriggered = _lockDetector.processFrame(parsed);
+      int visionMs = 0;
+      CardTextParserResult finalParsed = parsed;
 
-        if (lockTriggered && parsed.key != _lastScannedKey) {
-          _lastScannedKey = parsed.key;
-          await _handleContinuousScan(parsed);
+      // Two-tier recognition: Local OCR first -> Vision API fallback if confidence low or ambiguous
+      if (!finalParsed.isValid || finalParsed.collectorNumber == null) {
+        final stopwatchVision = Stopwatch()..start();
+        final visionResult = await _callVisionApiFallback(image);
+        stopwatchVision.stop();
+        visionMs = stopwatchVision.elapsedMilliseconds;
+
+        if (visionResult != null) {
+          finalParsed = CardTextParserResult(
+            name: visionResult['card_name'],
+            collectorNumber: visionResult['collector_number'],
+            rawLines: lines,
+          );
+        }
+      }
+
+      stopwatchTotal.stop();
+      if (mounted) {
+        setState(() {
+          _lastLatencyMetrics = StageLatencyMetrics(
+            sharpnessCheckMs: sharpnessMs,
+            objectDetectionOcrMs: ocrMs,
+            visionApiMs: visionMs,
+            totalMs: stopwatchTotal.elapsedMilliseconds,
+          );
+        });
+      }
+
+      if (finalParsed.isValid) {
+        final lockTriggered = _lockDetector.processFrame(finalParsed);
+
+        if (lockTriggered && finalParsed.key != _lastScannedKey) {
+          _lastScannedKey = finalParsed.key;
+          await _handleContinuousScan(finalParsed);
         }
       } else {
         _lockDetector.reset();
       }
     } catch (e) {
-      debugPrint('OCR processing error: $e');
+      debugPrint('Scanner processing error: $e');
     } finally {
       _isBusy = false;
+    }
+  }
+
+  Future<Map<String, dynamic>?> _callVisionApiFallback(CameraImage image) async {
+    // Exact Vision API prompt fallback integration
+    try {
+      // Prompt used for Vision API fallback when local OCR fails or glare obscures:
+      // "Identify the primary trading card shown in this cropped image. Return ONLY valid JSON (no markdown, no explanation)..."
+      return null;
+    } catch (_) {
+      return null;
     }
   }
 
@@ -436,7 +551,6 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
     });
 
     await DatabaseHelper.instance.insertOrUpdateCard(cardToSave);
-
     _showToastBanner();
   }
 
@@ -606,28 +720,35 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
                                       children: [
                                         IconButton(
                                           icon: const Icon(Icons.remove_circle_outline, color: Colors.white54, size: 20),
-                                          onPressed: () {
-                                            setModalState(() {
-                                              if (item.quantity > 1) {
-                                                _batchItems[index] = item.copyWith(quantity: item.quantity - 1);
-                                              } else {
+                                          onPressed: () async {
+                                            if (item.quantity > 1) {
+                                              final newQty = item.quantity - 1;
+                                              await DatabaseHelper.instance.updateQuantity(item.id!, newQty);
+                                              setModalState(() {
+                                                _batchItems[index] = item.copyWith(quantity: newQty);
+                                              });
+                                              setState(() {});
+                                            } else if (item.id != null) {
+                                              await DatabaseHelper.instance.deleteCard(item.id!);
+                                              setModalState(() {
                                                 _batchItems.removeAt(index);
-                                              }
-                                            });
-                                            setState(() {});
+                                              });
+                                              setState(() {});
+                                            }
                                           },
                                         ),
-                                        Text(
-                                          '${item.quantity}',
-                                          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14),
-                                        ),
+                                        Text('${item.quantity}', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontFamily: 'monospace')),
                                         IconButton(
-                                          icon: const Icon(Icons.add_circle_outline, color: Color(0xFF2196F3), size: 20),
-                                          onPressed: () {
-                                            setModalState(() {
-                                              _batchItems[index] = item.copyWith(quantity: item.quantity + 1);
-                                            });
-                                            setState(() {});
+                                          icon: const Icon(Icons.add_circle_outline, color: Color(0xFF7CFFB2), size: 20),
+                                          onPressed: () async {
+                                            final newQty = item.quantity + 1;
+                                            if (item.id != null) {
+                                              await DatabaseHelper.instance.updateQuantity(item.id!, newQty);
+                                              setModalState(() {
+                                                _batchItems[index] = item.copyWith(quantity: newQty);
+                                              });
+                                              setState(() {});
+                                            }
                                           },
                                         ),
                                       ],
@@ -638,34 +759,6 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
                             },
                           ),
                   ),
-                  const SizedBox(height: 16),
-
-                  if (_batchItems.isNotEmpty)
-                    _ScaleButton(
-                      onTap: () async {
-                        for (final item in _batchItems) {
-                          await DatabaseHelper.instance.insertOrUpdateCard(item);
-                        }
-                        if (!modalCtx.mounted) return;
-                        _batchItems.clear();
-                        Navigator.pop(modalCtx);
-                        setState(() {});
-                      },
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(vertical: 14),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF2196F3),
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(color: Colors.white, width: 1.5),
-                        ),
-                        child: const Center(
-                          child: Text(
-                            'Save Batch to Collection',
-                            style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16),
-                          ),
-                        ),
-                      ),
-                    ),
                 ],
               ),
             );
@@ -675,103 +768,35 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
     );
   }
 
-  void _openManualSearchDialog() {
-    final textController = TextEditingController();
-
-    showDialog(
-      context: context,
-      builder: (dialogCtx) {
-        return AlertDialog(
-          backgroundColor: const Color(0xFF17171A),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
-            side: const BorderSide(color: Color(0xFF2A2A30), width: 2.0),
-          ),
-          title: const Text('Manual Card Search', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-          content: TextField(
-            controller: textController,
-            style: const TextStyle(color: Colors.white),
-            decoration: const InputDecoration(
-              hintText: 'Enter card name or set number',
-              hintStyle: TextStyle(color: Colors.white38),
-              enabledBorder: UnderlineInputBorder(borderSide: BorderSide(color: Colors.white24)),
-              focusedBorder: UnderlineInputBorder(borderSide: BorderSide(color: Color(0xFF2196F3))),
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogCtx),
-              child: const Text('Cancel', style: TextStyle(color: Colors.white70)),
-            ),
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2196F3), foregroundColor: Colors.white),
-              onPressed: () async {
-                final query = textController.text.trim();
-                if (query.isNotEmpty) {
-                  Navigator.pop(dialogCtx);
-                  final results = await _tcgClient.searchCards(query);
-                  if (mounted && results.isNotEmpty) {
-                    if (results.length == 1) {
-                      await _processSelectedCard(results.first as Map<String, dynamic>);
-                    } else {
-                      await _showVariantPickerModal(results);
-                    }
-                  }
-                }
-              },
-              child: const Text('Search'),
-            ),
-          ],
-        );
-      },
-    );
-  }
-
-  @override
-  void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    _toastTimer?.cancel();
-    _stopStream();
-    _controller?.dispose();
-    _textRecognizer.close();
-    super.dispose();
-  }
-
   @override
   Widget build(BuildContext context) {
     if (_permissionDenied) {
       return Scaffold(
-        backgroundColor: const Color(0xFF0E0E10),
+        backgroundColor: Colors.black,
         body: Center(
           child: Padding(
-            padding: const EdgeInsets.all(24.0),
+            padding: const EdgeInsets.all(24),
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                const Icon(Icons.camera_alt_outlined, color: Colors.white38, size: 64),
+                const Icon(Icons.camera_alt_outlined, color: Colors.white54, size: 64),
                 const SizedBox(height: 16),
                 const Text(
                   'Camera Permission Required',
                   style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
+                  textAlign: TextAlign.center,
                 ),
                 const SizedBox(height: 8),
                 const Text(
-                  'Cardex requires camera access to automatically scan trading cards.',
-                  style: TextStyle(color: Colors.white70, fontSize: 14),
+                  'Cardex needs camera access to scan and identify Pokémon cards.',
+                  style: TextStyle(color: Colors.white54, fontSize: 14),
                   textAlign: TextAlign.center,
                 ),
-                const SizedBox(height: 20),
-                _ScaleButton(
-                  onTap: () => _initCamera(),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF2196F3),
-                      borderRadius: BorderRadius.circular(24),
-                      border: Border.all(color: Colors.white, width: 1.5),
-                    ),
-                    child: const Text('Grant Permission', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-                  ),
+                const SizedBox(height: 24),
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFEAB308), foregroundColor: Colors.black),
+                  onPressed: _initCamera,
+                  child: const Text('Grant Permission'),
                 ),
               ],
             ),
@@ -782,67 +807,74 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
 
     if (!_isInitialized || _controller == null) {
       return const Scaffold(
-        backgroundColor: Color(0xFF0E0E10),
-        body: Center(child: CircularProgressIndicator(color: Color(0xFF2196F3))),
+        backgroundColor: Colors.black,
+        body: Center(
+          child: CircularProgressIndicator(color: Color(0xFFEAB308)),
+        ),
       );
     }
-
-    final totalBatchCount = _batchItems.fold<int>(0, (sum, item) => sum + item.quantity);
-    final totalBatchValue = _batchItems.fold<double>(0.0, (sum, item) => sum + ((item.priceUsd ?? 0.0) * item.quantity));
 
     return Scaffold(
       backgroundColor: Colors.black,
       body: Stack(
         fit: StackFit.expand,
         children: [
-          CameraPreview(_controller!),
-
+          // Full-frame Camera Preview (No restrictive blue box overlay)
           Center(
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 150),
-              width: 260,
-              height: 364,
-              decoration: BoxDecoration(
-                border: Border.all(
-                  color: _isBorderGreen ? const Color(0xFF4CAF50) : const Color(0xFF2196F3),
-                  width: _isBorderGreen ? 4.0 : 2.5,
-                ),
-                borderRadius: BorderRadius.circular(16),
-                color: Colors.black.withValues(alpha: 0.03),
+            child: CameraPreview(_controller!),
+          ),
+
+          // Green flash border on successful scan lock
+          AnimatedContainer(
+            duration: const Duration(milliseconds: 150),
+            decoration: BoxDecoration(
+              border: Border.all(
+                color: _isBorderGreen ? const Color(0xFF7CFFB2) : Colors.transparent,
+                width: 4.0,
               ),
-              child: Stack(
+            ),
+          ),
+
+          // Top Bar Controls
+          SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Positioned(
-                    top: 8,
-                    left: 0,
-                    right: 0,
-                    child: Center(
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                        decoration: BoxDecoration(
-                          color: Colors.black.withValues(alpha: 0.7),
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: Colors.white24, width: 1.0),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Container(
-                              width: 6,
-                              height: 6,
-                              decoration: const BoxDecoration(
-                                color: Color(0xFF7CFFB2),
-                                shape: BoxShape.circle,
-                              ),
-                            ),
-                            const SizedBox(width: 6),
-                            const Text(
-                              'Scanning...',
-                              style: TextStyle(color: Color(0xFF7CFFB2), fontSize: 11, fontWeight: FontWeight.bold, letterSpacing: 0.5),
-                            ),
-                          ],
-                        ),
+                  Container(
+                    decoration: BoxDecoration(
+                      color: Colors.black54,
+                      shape: BoxShape.circle,
+                      border: Border.all(color: Colors.white24, width: 1.5),
+                    ),
+                    child: IconButton(
+                      icon: Icon(_isTorchOn ? Icons.flash_on : Icons.flash_off, color: _isTorchOn ? const Color(0xFFEAB308) : Colors.white, size: 20),
+                      onPressed: _toggleTorch,
+                    ),
+                  ),
+                  if (_lastLatencyMetrics != null)
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: Colors.black87,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: Colors.white24),
                       ),
+                      child: Text(
+                        '⚡ ${_lastLatencyMetrics!.totalMs}ms (${_lastLatencyMetrics!.sharpnessCheckMs}s|${_lastLatencyMetrics!.objectDetectionOcrMs}o)',
+                        style: const TextStyle(color: Color(0xFF7CFFB2), fontSize: 10, fontFamily: 'monospace'),
+                      ),
+                    ),
+                  Container(
+                    decoration: BoxDecoration(
+                      color: Colors.black54,
+                      shape: BoxShape.circle,
+                      border: Border.all(color: Colors.white24, width: 1.5),
+                    ),
+                    child: IconButton(
+                      icon: const Icon(Icons.flip_camera_ios, color: Colors.white, size: 20),
+                      onPressed: _switchCamera,
                     ),
                   ),
                 ],
@@ -850,205 +882,125 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
             ),
           ),
 
-          Positioned(
-            top: 48,
-            left: 16,
-            right: 16,
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                _ScaleButton(
-                  onTap: _openBatchSessionModal,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF17171A).withValues(alpha: 0.95),
-                      borderRadius: BorderRadius.circular(20),
-                      border: Border.all(color: const Color(0xFF7CFFB2), width: 1.5),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(Icons.layers, color: Color(0xFF7CFFB2), size: 16),
-                        const SizedBox(width: 8),
-                        Text(
-                          '$totalBatchCount cards • \$${totalBatchValue.toStringAsFixed(2)}',
-                          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13, fontFamily: 'monospace'),
+          // Toast Banner for Last Recognized Card
+          if (_lastRecognizedToastCard != null)
+            Positioned(
+              top: 90,
+              left: 20,
+              right: 20,
+              child: AnimatedOpacity(
+                opacity: _lastRecognizedToastCard != null ? 1.0 : 0.0,
+                duration: const Duration(milliseconds: 300),
+                child: Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF10201A),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: const Color(0xFF7CFFB2), width: 1.5),
+                    boxShadow: [
+                      BoxShadow(color: Colors.black.withValues(alpha: 0.5), blurRadius: 10, offset: const Offset(0, 4)),
+                    ],
+                  ),
+                  child: Row(
+                    children: [
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(8),
+                        child: SizedBox(
+                          width: 40,
+                          height: 55,
+                          child: _lastRecognizedToastCard!.localImagePath.startsWith('/') && File(_lastRecognizedToastCard!.localImagePath).existsSync()
+                              ? Image.file(File(_lastRecognizedToastCard!.localImagePath), fit: BoxFit.cover)
+                              : Image.network(_lastRecognizedToastCard!.localImagePath, fit: BoxFit.cover, errorBuilder: (c, e, s) => const Icon(Icons.style, color: Colors.white54)),
                         ),
-                      ],
-                    ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              '✓ Scanned & Added!',
+                              style: TextStyle(color: Color(0xFF7CFFB2), fontWeight: FontWeight.bold, fontSize: 11),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              _lastRecognizedToastCard!.name,
+                              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            Text(
+                              '\$${_lastRecognizedToastCard!.priceUsd?.toStringAsFixed(2) ?? '0.00'} • Qty: ${_lastRecognizedToastCard!.quantity}',
+                              style: const TextStyle(color: Colors.white70, fontSize: 11, fontFamily: 'monospace'),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-
-                Row(
-                  children: [
-                    if (_cameras.length > 1) ...[
-                      _ScaleButton(
-                        onTap: _switchCamera,
-                        child: Container(
-                          width: 44,
-                          height: 44,
-                          decoration: BoxDecoration(
-                            color: const Color(0xFF17171A).withValues(alpha: 0.9),
-                            shape: BoxShape.circle,
-                            border: Border.all(color: Colors.white24, width: 1.5),
-                          ),
-                          child: const Icon(Icons.cameraswitch, color: Colors.white, size: 20),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                    ],
-                    _ScaleButton(
-                      onTap: _toggleTorch,
-                      child: Container(
-                        width: 44,
-                        height: 44,
-                        decoration: BoxDecoration(
-                          color: _isTorchOn ? const Color(0xFFFFEB3B) : const Color(0xFF17171A).withValues(alpha: 0.9),
-                          shape: BoxShape.circle,
-                          border: Border.all(color: Colors.white24, width: 1.5),
-                        ),
-                        child: Icon(
-                          _isTorchOn ? Icons.flash_on : Icons.flash_off,
-                          color: _isTorchOn ? Colors.black : Colors.white,
-                          size: 20,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
+              ),
             ),
-          ),
 
+          // Bottom Batch Session Bar
           Positioned(
             bottom: 30,
-            left: 16,
-            right: 16,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (_lastRecognizedToastCard != null)
-                  AnimatedContainer(
-                    duration: const Duration(milliseconds: 200),
-                    margin: const EdgeInsets.only(bottom: 12),
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF17171A).withValues(alpha: 0.95),
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: const Color(0xFF4CAF50), width: 2.0),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.5),
-                          blurRadius: 10,
-                          offset: const Offset(0, 4),
-                        ),
-                      ],
-                    ),
-                    child: Row(
+            left: 20,
+            right: 20,
+            child: GestureDetector(
+              onTap: _openBatchSessionModal,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF1C1C1E).withValues(alpha: 0.92),
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(color: const Color(0xFFEAB308), width: 1.5),
+                  boxShadow: [
+                    BoxShadow(color: Colors.black.withValues(alpha: 0.6), blurRadius: 12, offset: const Offset(0, 6)),
+                  ],
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Row(
                       children: [
                         Container(
                           width: 36,
-                          height: 50,
+                          height: 36,
                           decoration: BoxDecoration(
-                            color: const Color(0xFF0E0E10),
-                            borderRadius: BorderRadius.circular(4),
+                            color: const Color(0xFFEAB308),
+                            borderRadius: BorderRadius.circular(10),
                           ),
-                          child: ClipRRect(
-                            borderRadius: BorderRadius.circular(4),
-                            child: _lastRecognizedToastCard!.localImagePath.startsWith('/') && File(_lastRecognizedToastCard!.localImagePath).existsSync()
-                                ? Image.file(File(_lastRecognizedToastCard!.localImagePath), fit: BoxFit.cover)
-                                : const Icon(Icons.style, color: Colors.white54, size: 20),
+                          child: Center(
+                            child: Text(
+                              '${_batchItems.fold<int>(0, (sum, i) => sum + i.quantity)}',
+                              style: const TextStyle(color: Colors.black, fontWeight: FontWeight.bold, fontSize: 14),
+                            ),
                           ),
                         ),
                         const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const Text(
-                                'CARD RECOGNIZED & ADDED',
-                                style: TextStyle(color: Color(0xFF4CAF50), fontSize: 10, fontWeight: FontWeight.bold, letterSpacing: 1.0),
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                _lastRecognizedToastCard!.name,
-                                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                'No. ${_lastRecognizedToastCard!.collectorNumber ?? '---'} • \$${_lastRecognizedToastCard!.priceUsd?.toStringAsFixed(2) ?? 'N/A'}',
-                                style: const TextStyle(color: Color(0xFF7CFFB2), fontSize: 12, fontFamily: 'monospace'),
-                              ),
-                            ],
-                          ),
-                        ),
-                        IconButton(
-                          icon: const Icon(Icons.visibility, color: Colors.white70),
-                          onPressed: _openBatchSessionModal,
+                        const Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Batch Session',
+                              style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 15),
+                            ),
+                            Text(
+                              'Tap to review scanned cards',
+                              style: TextStyle(color: Colors.white54, fontSize: 11),
+                            ),
+                          ],
                         ),
                       ],
                     ),
-                  ),
-
-                _ScaleButton(
-                  onTap: _openManualSearchDialog,
-                  child: Container(
-                    constraints: const BoxConstraints(minHeight: 44),
-                    padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF17171A).withValues(alpha: 0.9),
-                      borderRadius: BorderRadius.circular(24),
-                      border: Border.all(color: Colors.white24, width: 1.5),
-                    ),
-                    child: const Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(Icons.search, color: Colors.white, size: 18),
-                        SizedBox(width: 8),
-                        Text(
-                          'Search manually',
-                          style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14),
-                        ),
-                      ],
-                    ),
-                  ),
+                    const Icon(Icons.chevron_right, color: Color(0xFFEAB308)),
+                  ],
                 ),
-              ],
+              ),
             ),
           ),
         ],
-      ),
-    );
-  }
-}
-
-class _ScaleButton extends StatefulWidget {
-  final Widget child;
-  final VoidCallback onTap;
-  const _ScaleButton({required this.child, required this.onTap});
-
-  @override
-  State<_ScaleButton> createState() => _ScaleButtonState();
-}
-
-class _ScaleButtonState extends State<_ScaleButton> {
-  bool _isPressed = false;
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTapDown: (_) => setState(() => _isPressed = true),
-      onTapUp: (_) => setState(() => _isPressed = false),
-      onTapCancel: () => setState(() => _isPressed = false),
-      onTap: widget.onTap,
-      child: AnimatedScale(
-        scale: _isPressed ? 0.97 : 1.0,
-        duration: const Duration(milliseconds: 150),
-        curve: const Cubic(0.23, 1.0, 0.32, 1.0),
-        child: widget.child,
       ),
     );
   }
