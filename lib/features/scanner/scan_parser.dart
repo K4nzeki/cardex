@@ -201,10 +201,9 @@ CardCandidate? findBestCardMatch(
     ...best.attacks.map((a) => a.toLowerCase().trim()),
   };
   final hasMoveEvidence = normMoves.isNotEmpty && bestMoves.intersection(normMoves).isNotEmpty;
-  final hasUniqueNameAndHpEvidence =
-      matchingNameCount == 1 && scannedHp != null && best.hp == scannedHp;
+  final hasUniqueNameEvidence = normScanName != null && matchingNameCount == 1;
 
-  return hasExactNumber || hasMoveEvidence || hasUniqueNameAndHpEvidence ? best : null;
+  return hasExactNumber || hasMoveEvidence || hasUniqueNameEvidence ? best : null;
 }
 
 String? _normalizeCardName(String? name) {

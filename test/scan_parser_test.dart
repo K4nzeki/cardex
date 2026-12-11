@@ -132,6 +132,24 @@ void main() {
       expect(best!.id, 'swsh4.5-SV087');
     });
 
+    test('Selects a unique exact-name result when other scan details are missing', () {
+      final candidate = CardCandidate.fromMap({
+        'id': 'set-pikachu-1',
+        'name': 'Pikachu',
+        'localId': '1',
+      });
+
+      final best = findBestCardMatch(
+        [candidate],
+        scannedName: 'Pikachu',
+        scannedNumber: null,
+        scannedHp: null,
+        scannedAbilitiesOrAttacks: [],
+      );
+
+      expect(best?.id, 'set-pikachu-1');
+    });
+
     test('Does not return a different card number based on matching attacks', () {
       final candidate = CardCandidate.fromMap({
         'id': 'swsh12.5-085',
