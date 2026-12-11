@@ -571,16 +571,18 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
         final prices = tcgplayer['prices'] as Map<String, dynamic>;
         for (final pMap in prices.values) {
           if (pMap is Map<String, dynamic>) {
-            final market = pMap['market'] ?? pMap['mid'] ?? pMap['low'] ?? pMap['high'];
-            if (market != null) return (market as num).toDouble();
+            // Prioritize low price, fallback to market/mid/high
+            final lowPrice = pMap['low'] ?? pMap['market'] ?? pMap['mid'] ?? pMap['high'];
+            if (lowPrice != null) return (lowPrice as num).toDouble();
           }
         }
       }
       final cardmarket = cardData['cardmarket'];
       if (cardmarket != null && cardmarket['prices'] != null) {
         final prices = cardmarket['prices'] as Map<String, dynamic>;
-        final avg = prices['averageSellPrice'] ?? prices['trendPrice'] ?? prices['lowPrice'] ?? prices['average1'];
-        if (avg != null) return (avg as num).toDouble();
+        // Prioritize low price, fallback to avg/trend/sell price
+        final lowPrice = prices['lowPrice'] ?? prices['averageSellPrice'] ?? prices['trendPrice'] ?? prices['average1'];
+        if (lowPrice != null) return (lowPrice as num).toDouble();
       }
     } catch (_) {}
     return null;
