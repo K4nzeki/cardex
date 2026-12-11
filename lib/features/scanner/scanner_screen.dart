@@ -22,6 +22,7 @@ class ScannerScreen extends StatefulWidget {
 
 class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserver {
   CameraController? _controller;
+  Future<void>? _controllerSetup;
   List<CameraDescription> _cameras = [];
   int _selectedCameraIndex = 0;
   bool _isInitialized = false;
@@ -69,7 +70,15 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _stopStream();
-    _controller?.dispose();
+    final controller = _controller;
+    final setup = _controllerSetup;
+    if (controller != null) {
+      if (setup == null) {
+        unawaited(controller.dispose());
+      } else {
+        unawaited(setup.then<void>((_) => controller.dispose()));
+      }
+    }
     _textRecognizer.close();
     _objectDetector.close();
     _toastTimer?.cancel();
@@ -88,6 +97,7 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
 
   Future<void> _initCamera() async {
     final status = await Permission.camera.request();
+    if (!mounted) return;
     if (!status.isGranted) {
       if (mounted) {
         setState(() => _permissionDenied = true);
@@ -97,7 +107,7 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
 
     try {
       _cameras = await availableCameras();
-      if (_cameras.isEmpty) return;
+      if (!mounted || _cameras.isEmpty) return;
 
       await _setupCameraController(_cameras[_selectedCameraIndex]);
     } catch (_) {
@@ -108,20 +118,26 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
   }
 
   Future<void> _setupCameraController(CameraDescription camera) async {
+    if (!mounted) return;
     if (_controller != null) {
       await _stopStream();
       await _controller!.dispose();
     }
 
-    _controller = CameraController(
+    final controller = CameraController(
       camera,
       ResolutionPreset.medium,
       enableAudio: false,
       imageFormatGroup: Platform.isAndroid ? ImageFormatGroup.nv21 : ImageFormatGroup.bgra8888,
     );
+    _controller = controller;
+    final setupCompleted = Completer<void>();
+    final setup = setupCompleted.future;
+    _controllerSetup = setup;
 
     try {
-      await _controller!.initialize();
+      await controller.initialize();
+      if (!mounted || !identical(_controller, controller)) return;
       try {
         await _controller!.setFocusMode(FocusMode.auto);
         await _controller!.setFocusPoint(const Offset(0.5, 0.5));
@@ -143,6 +159,11 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
     } catch (_) {
       if (mounted) {
         setState(() => _permissionDenied = true);
+      }
+    } finally {
+      setupCompleted.complete();
+      if (identical(_controllerSetup, setup)) {
+        _controllerSetup = null;
       }
     }
   }
