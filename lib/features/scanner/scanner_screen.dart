@@ -42,6 +42,7 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
   final TextRecognizer _textRecognizer = TextRecognizer(script: TextRecognitionScript.latin);
   late final ObjectDetector _objectDetector;
   final TCGdexClient _tcgClient = TCGdexClient();
+  final ScanLockDetector _scanLockDetector = ScanLockDetector();
 
   DateTime _lastScanTime = DateTime.fromMillisecondsSinceEpoch(0);
   StageLatencyMetrics? _lastLatencyMetrics;
@@ -256,6 +257,8 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
         visionMs = stopwatchVision.elapsedMilliseconds;
       }
 
+      final isStableScan = _scanLockDetector.processFrame(finalParsed);
+
       stopwatchTotal.stop();
       if (mounted) {
         setState(() {
@@ -268,7 +271,7 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
         });
       }
 
-      if (finalParsed.isValid && finalParsed.name != null) {
+      if (isStableScan && finalParsed.isValid && finalParsed.name != null) {
         final cardName = finalParsed.name!;
         final collectorNum = CardTextParser.sanitizeCollectorNumber(finalParsed.collectorNumber);
         final hp = finalParsed.hp;
@@ -398,22 +401,16 @@ Extract ONLY crisp, unblurred text from this Pokémon card—never guess obscure
       return;
     }
 
-    // 2. Score candidates by collector number, attacks/abilities, HP, and subset prefix
+    // 2. Only accept a candidate supported by the scanned card details.
     CardCandidate? chosen = findBestCardMatch(
       candidates,
+      scannedName: cardName,
       scannedNumber: collectorNo,
       scannedHp: hp,
       scannedAbilitiesOrAttacks: attacks ?? const [],
     );
 
-    // 3. Deterministic fallback: pick best-scoring candidate even if score is low
-    // (NEVER open the variant picker modal)
-    chosen ??= _pickClosestFallback(
-      candidates,
-      normalizedNumber: normScanNum,
-      hp: hp,
-      isGoldOrFullArt: isGoldOrFullArt,
-    );
+    if (chosen == null) return;
 
     await _handleBatchAutoUpload(
       chosen.rawData,
@@ -440,7 +437,9 @@ Extract ONLY crisp, unblurred text from this Pokémon card—never guess obscure
 
       if (sameName && sameNum) {
         for (final c in candidates) {
-          if (c.id == item.cardId || normalizeCardNumber(c.localId) == itemNum) {
+          final sameCandidateName = c.name.toLowerCase().trim() == targetName;
+          if (c.id == item.cardId ||
+              (sameCandidateName && normalizeCardNumber(c.localId) == itemNum)) {
             return c;
           }
         }
@@ -458,39 +457,6 @@ Extract ONLY crisp, unblurred text from this Pokémon card—never guess obscure
     }
 
     return null;
-  }
-
-  CardCandidate _pickClosestFallback(
-    List<CardCandidate> candidates, {
-    required String? normalizedNumber,
-    required int? hp,
-    required bool isGoldOrFullArt,
-  }) {
-    if (normalizedNumber != null && normalizedNumber.isNotEmpty) {
-      for (final c in candidates) {
-        if (normalizeCardNumber(c.localId) == normalizedNumber) {
-          return c;
-        }
-      }
-    }
-
-    if (hp != null) {
-      for (final c in candidates) {
-        if (c.hp == hp) return c;
-      }
-    }
-
-    // Prefer Shiny/Special/Full-Art variant if visual treatment looks special
-    if (isGoldOrFullArt) {
-      for (final c in candidates) {
-        final idStr = '${c.id} ${c.localId}'.toLowerCase();
-        if (idStr.contains('sv') || idStr.contains('tg') || idStr.contains('gg')) {
-          return c;
-        }
-      }
-    }
-
-    return candidates.first;
   }
 
   String? _resolveRemoteImageUrl(dynamic rawImage) {

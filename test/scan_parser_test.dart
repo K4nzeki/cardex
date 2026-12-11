@@ -44,19 +44,24 @@ void main() {
     });
   });
 
-  group('ScanLockDetector Instant Lock Tests', () {
-    test('Locks immediately on first valid frame', () {
+  group('ScanLockDetector Stability Tests', () {
+    test('Locks after the same card appears in three of five frames', () {
       final detector = ScanLockDetector();
       const r1 = CardTextParserResult(name: 'Ditto VMAX');
 
+      expect(detector.processFrame(r1), isFalse);
+      expect(detector.processFrame(r1), isFalse);
       expect(detector.processFrame(r1), isTrue);
     });
 
-    test('Returns false on invalid frame', () {
+    test('Does not lock on one valid frame or invalid frames', () {
       final detector = ScanLockDetector();
-      const r1 = CardTextParserResult(name: null);
+      const valid = CardTextParserResult(name: 'Ditto VMAX');
+      const invalid = CardTextParserResult(name: null);
 
-      expect(detector.processFrame(r1), isFalse);
+      expect(detector.processFrame(valid), isFalse);
+      expect(detector.processFrame(invalid), isFalse);
+      expect(detector.processFrame(invalid), isFalse);
     });
   });
 
@@ -125,6 +130,76 @@ void main() {
 
       expect(best, isNotNull);
       expect(best!.id, 'swsh4.5-SV087');
+    });
+
+    test('Does not return a different card number based on matching attacks', () {
+      final candidate = CardCandidate.fromMap({
+        'id': 'swsh12.5-085',
+        'name': 'Galarian Perrserker',
+        'localId': '085',
+        'attacks': [
+          {'name': 'Metal Claw'},
+        ],
+      });
+
+      final best = findBestCardMatch(
+        [candidate],
+        scannedName: 'Galarian Perrserker',
+        scannedNumber: 'SV087/SV122',
+        scannedHp: null,
+        scannedAbilitiesOrAttacks: ['Metal Claw'],
+      );
+
+      expect(best, isNull);
+    });
+
+    test('Does not choose between equally plausible same-name variants', () {
+      final candidates = [
+        CardCandidate.fromMap({
+          'id': 'set-a-1',
+          'name': 'Pikachu',
+          'localId': '1',
+          'attacks': [
+            {'name': 'Thunderbolt'},
+          ],
+        }),
+        CardCandidate.fromMap({
+          'id': 'set-b-1',
+          'name': 'Pikachu',
+          'localId': '1',
+          'attacks': [
+            {'name': 'Thunderbolt'},
+          ],
+        }),
+      ];
+
+      final best = findBestCardMatch(
+        candidates,
+        scannedName: 'Pikachu',
+        scannedNumber: null,
+        scannedHp: null,
+        scannedAbilitiesOrAttacks: ['Thunderbolt'],
+      );
+
+      expect(best, isNull);
+    });
+
+    test('Rejects partial-name results when collector numbers happen to match', () {
+      final candidate = CardCandidate.fromMap({
+        'id': 'set-25',
+        'name': 'Flying Pikachu VMAX',
+        'localId': '025',
+      });
+
+      final best = findBestCardMatch(
+        [candidate],
+        scannedName: 'Pikachu',
+        scannedNumber: '025/102',
+        scannedHp: null,
+        scannedAbilitiesOrAttacks: [],
+      );
+
+      expect(best, isNull);
     });
   });
 }
