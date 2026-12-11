@@ -29,7 +29,6 @@ class SettingsScreen extends StatelessWidget {
 
       final zipEncoder = ZipEncoder();
       final encodedZip = zipEncoder.encode(archive);
-      if (encodedZip == null) return;
 
       final zipFile = File('${appDir.path}/cardex_backup.zip');
       await zipFile.writeAsBytes(encodedZip);

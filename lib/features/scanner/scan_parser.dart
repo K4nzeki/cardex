@@ -297,12 +297,45 @@ class CardTextParser {
     'ability',
   ];
 
+  static bool _isCollectorCandidate(String line) {
+    if (line.contains('/')) return true;
+    return collectorNumberRegex.hasMatch(line);
+  }
+
   static String? sanitizeCollectorNumber(String? raw) {
-    if (raw == null || raw.isEmpty) return null;
-    final cleaned = raw.trim();
+    if (raw == null || raw.trim().isEmpty) return null;
+
+    var cleaned = raw.trim();
+
+    // Strip regulation mark or OCR noise prefix (e.g. E, D, F, G, I, MW, M, MM, W) before numbers or set codes
+    cleaned = cleaned.replaceFirst(
+      RegExp(r'^(?:[A-G]|I|MW|MM|M|W)\s*(?=[oO0-9]|SV|SWSH|TG|GG|RC|SVP|SM|XY|BW|SL)', caseSensitive: false),
+      '',
+    );
+
+    // Convert OCR 'o' or 'O' to '0' when adjacent to digits or slashes
+    cleaned = cleaned.replaceAllMapped(
+      RegExp(r'([oO]+(?=\d)|(?<=\d)[oO]+|(?<=/)[oO]+|([oO]+(?=/)))'),
+      (m) => '0' * m.group(0)!.length,
+    );
+
+    // Fix OCR 'l' or 'I' after set prefix or inside digits (e.g. sVI17 -> sV117)
+    cleaned = cleaned.replaceAllMapped(
+      RegExp(r'(?<=[A-Za-z0-9])[lI](?=\d)'),
+      (_) => '1',
+    );
+
+    // Remove spaces within digit sequences around slash (e.g. "1 63" -> "163")
+    cleaned = cleaned.replaceAllMapped(
+      RegExp(r'(?<=\d|\b[oO0-9]+)\s+(?=\d)'),
+      (_) => '',
+    );
+
     final match = collectorNumberRegex.firstMatch(cleaned);
     if (match != null) {
-      final sanitized = match.group(0)?.replaceAll(' ', '') ?? '';
+      var sanitized = match.group(0)!.replaceAll(' ', '').toUpperCase();
+      sanitized = sanitized.replaceFirst(RegExp(r'^SV[IL](?=\d)'), 'SV1');
+      sanitized = sanitized.replaceFirst(RegExp(r'^[A-GI](?=\d{3,4}/\d{3,4})'), '');
       debugPrint('OCR Sanitizer -> Raw: "$raw" | Sanitized Collector No: "$sanitized"');
       return sanitized;
     }
@@ -328,9 +361,12 @@ class CardTextParser {
         }
       }
 
-      if (collectorNumber == null && collectorNumberRegex.hasMatch(line)) {
-        collectorNumber = sanitizeCollectorNumber(line);
-        continue;
+      if (collectorNumber == null && _isCollectorCandidate(line)) {
+        final sanitizedNum = sanitizeCollectorNumber(line);
+        if (sanitizedNum != null) {
+          collectorNumber = sanitizedNum;
+          continue;
+        }
       }
 
       final lower = line.toLowerCase();

@@ -26,6 +26,7 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
   int _selectedCameraIndex = 0;
   bool _isInitialized = false;
   bool _permissionDenied = false;
+  String? _cameraError;
   bool _isTorchOn = false;
   bool _isBusy = false;
   bool _isBorderGreen = false;
@@ -89,19 +90,37 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
     if (!mounted) return;
     if (!status.isGranted) {
       if (mounted) {
-        setState(() => _permissionDenied = true);
+        setState(() {
+          _permissionDenied = true;
+          _cameraError = null;
+        });
       }
       return;
     }
 
     try {
       _cameras = await availableCameras();
-      if (!mounted || _cameras.isEmpty) return;
+      if (!mounted) return;
+      if (_cameras.isEmpty) {
+        setState(() {
+          _permissionDenied = false;
+          _cameraError = 'No camera is available on this device.';
+        });
+        return;
+      }
 
+      final backCameraIndex = _cameras.indexWhere(
+        (camera) => camera.lensDirection == CameraLensDirection.back,
+      );
+      _selectedCameraIndex = backCameraIndex >= 0 ? backCameraIndex : 0;
       await _setupCameraController(_cameras[_selectedCameraIndex]);
-    } catch (_) {
+    } catch (error) {
+      debugPrint('Camera initialization error: $error');
       if (mounted) {
-        setState(() => _permissionDenied = true);
+        setState(() {
+          _permissionDenied = false;
+          _cameraError = 'Could not start the camera. Please try again.';
+        });
       }
     }
   }
@@ -115,7 +134,7 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
 
     final controller = CameraController(
       camera,
-      ResolutionPreset.medium,
+      ResolutionPreset.high,
       enableAudio: false,
       imageFormatGroup: Platform.isAndroid ? ImageFormatGroup.nv21 : ImageFormatGroup.bgra8888,
     );
@@ -142,12 +161,17 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
         setState(() {
           _isInitialized = true;
           _permissionDenied = false;
+          _cameraError = null;
         });
         _startStream();
       }
-    } catch (_) {
+    } catch (error) {
+      debugPrint('Camera controller setup error: $error');
       if (mounted) {
-        setState(() => _permissionDenied = true);
+        setState(() {
+          _isInitialized = false;
+          _cameraError = 'Could not start the camera. Please try again.';
+        });
       }
     } finally {
       setupCompleted.complete();
@@ -170,7 +194,14 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
 
     try {
       await _controller!.startImageStream(_processCameraImage);
-    } catch (_) {}
+    } catch (error) {
+      debugPrint('Camera image stream error: $error');
+      if (mounted) {
+        setState(() {
+          _cameraError = 'Could not start card scanning. Please try again.';
+        });
+      }
+    }
   }
 
   Future<void> _stopStream() async {
@@ -195,7 +226,9 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
     if (_isBusy) return;
 
     final now = DateTime.now();
-    if (now.difference(_lastScanTime).inMilliseconds < 150) return; // Drop-latest / throttle ~150ms
+    if (now.difference(_lastScanTime).inMilliseconds < 150) {
+      return;
+    }
     _lastScanTime = now;
     _isBusy = true;
 
@@ -849,6 +882,41 @@ Extract ONLY crisp, unblurred text from this Pokémon card—never guess obscure
                   style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFEAB308), foregroundColor: Colors.black),
                   onPressed: _initCamera,
                   child: const Text('Grant Permission'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    if (_cameraError != null) {
+      return Scaffold(
+        backgroundColor: Colors.black,
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                const Icon(Icons.camera_alt_outlined, color: Colors.white54, size: 64),
+                const SizedBox(height: 16),
+                const Text(
+                  'Camera Unavailable',
+                  style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  _cameraError!,
+                  style: const TextStyle(color: Colors.white54, fontSize: 14),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 24),
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFEAB308), foregroundColor: Colors.black),
+                  onPressed: _initCamera,
+                  child: const Text('Retry'),
                 ),
               ],
             ),

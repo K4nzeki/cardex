@@ -31,6 +31,24 @@ void main() {
       expect(result.collectorNumber, 'SWSH123');
     });
 
+    test('Corrects OCR confusions in SV collector numbers', () {
+      final result = CardTextParser.parse(['Pikachu', 'Dsvi17/SV122']);
+      expect(result.collectorNumber, 'SV117/SV122');
+      expect(CardTextParser.sanitizeCollectorNumber('D sVI17/SV122'), 'SV117/SV122');
+    });
+
+    test('Corrects OCR confusions with regulation marks, letter o vs 0, and spaced numbers', () {
+      expect(CardTextParser.sanitizeCollectorNumber('MW o09/163'), '009/163');
+      expect(CardTextParser.sanitizeCollectorNumber('M o09/163'), '009/163');
+      expect(CardTextParser.sanitizeCollectorNumber('MM o09/1 63'), '009/163');
+      expect(CardTextParser.sanitizeCollectorNumber('E 009/163'), '009/163');
+      expect(CardTextParser.sanitizeCollectorNumber('E009/163'), '009/163');
+
+      final result = CardTextParser.parse(['Oddish', 'MW o09/163']);
+      expect(result.collectorNumber, '009/163');
+      expect(result.name, 'Oddish');
+    });
+
     test('Returns invalid when both name and collector number are missing', () {
       final lines = [''];
       final result = CardTextParser.parse(lines);
