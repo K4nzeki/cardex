@@ -50,6 +50,9 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
   // In-memory lookup cache
   final Map<String, dynamic> _lookupCache = {};
 
+  // Live "what the scanner sees" chip; ValueNotifier avoids full-screen rebuilds.
+  final ValueNotifier<String?> _hint = ValueNotifier(null);
+
   @override
   void initState() {
     super.initState();
@@ -72,6 +75,7 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
     }
     _textRecognizer.close();
     _toastTimer?.cancel();
+    _hint.dispose();
     super.dispose();
   }
 
@@ -264,15 +268,15 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
       }
 
       final recognizedText = await _textRecognizer.processImage(inputImage);
-      final List<String> lines = [];
-
-      for (final block in recognizedText.blocks) {
-        for (final line in block.lines) {
-          lines.add(line.text);
-        }
-      }
+      // Top-to-bottom order so the card name (top strip) wins over body text.
+      final ocrLines = [for (final b in recognizedText.blocks) ...b.lines]
+        ..sort((a, b) => a.boundingBox.top.compareTo(b.boundingBox.top));
+      final lines = ocrLines.map((l) => l.text).toList();
 
       final parsed = CardTextParser.parse(lines);
+      _hint.value = parsed.isValid
+          ? '${parsed.name}${parsed.collectorNumber != null ? ' · ${parsed.collectorNumber}' : ''}'
+          : null;
       stopwatchOcr.stop();
       final ocrMs = stopwatchOcr.elapsedMilliseconds;
 
@@ -407,7 +411,10 @@ Extract ONLY crisp, unblurred text from this Pokémon card—never guess obscure
       }
     }
 
-    if (results.isEmpty) return;
+    if (results.isEmpty) {
+      _hint.value = 'No match: $query';
+      return;
+    }
 
     final candidates = results
         .whereType<Map<String, dynamic>>()
@@ -998,6 +1005,25 @@ Extract ONLY crisp, unblurred text from this Pokémon card—never guess obscure
                     ),
                   ),
                 ],
+              ),
+            ),
+          ),
+
+          // Live detected name/number, or "No match"
+          Positioned(
+            top: 80,
+            left: 0,
+            right: 0,
+            child: Center(
+              child: ValueListenableBuilder<String?>(
+                valueListenable: _hint,
+                builder: (_, v, __) => v == null
+                    ? const SizedBox.shrink()
+                    : Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                        decoration: BoxDecoration(color: Colors.black87, borderRadius: BorderRadius.circular(14)),
+                        child: Text(v, style: const TextStyle(color: Colors.white, fontSize: 12)),
+                      ),
               ),
             ),
           ),

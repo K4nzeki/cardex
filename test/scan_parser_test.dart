@@ -62,6 +62,17 @@ void main() {
     });
   });
 
+  test('Carnivine card: top line wins, dex line ignored', () {
+    final r = CardTextParser.parse([
+      'BASIC Carnivine HP 110',
+      'Big Bite 30',
+      'NO.455 Bug Catcher Pokémon HT:1.4m WT:27.0kg',
+      '009/163',
+    ]);
+    expect(r.name, 'Carnivine');
+    expect(r.collectorNumber, '009/163');
+  });
+
   group('ScanLockDetector Stability Tests', () {
     test('Locks after the same card appears in three of five frames', () {
       final detector = ScanLockDetector();

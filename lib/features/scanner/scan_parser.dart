@@ -291,9 +291,7 @@ class CardTextParser {
     'illus',
     '©',
     'rule',
-    'basic',
-    'stage',
-    'pokemon',
+    'pokemon', // matched after accent strip, so Pokémon too
     'ability',
   ];
 
@@ -369,12 +367,12 @@ class CardTextParser {
         }
       }
 
-      final lower = line.toLowerCase();
+      final lower = line.toLowerCase().replaceAll('é', 'e');
       if (noiseKeywords.any((kw) => lower.contains(kw))) {
         continue;
       }
 
-      if (RegExp(r'\s+\d+$').hasMatch(line)) {
+      if (!hpRegex.hasMatch(line) && RegExp(r'\s+\d+$').hasMatch(line)) {
         final attackName = line.replaceAll(RegExp(r'\s+\d+$'), '').trim();
         if (attackName.length >= 3) {
           attacks.add(attackName);
@@ -402,10 +400,10 @@ class CardTextParser {
   static String? cleanName(String text) {
     var s = text;
     s = s.replaceAll(RegExp(r'\b(Basic|Stage\s*1|Stage\s*2|RESTORED)\b', caseSensitive: false), '');
-    s = s.replaceAll(RegExp(r'\bHP\s*\d+\b', caseSensitive: false), '');
+    s = s.replaceAll(RegExp(r'\bHP\s*\d*\b', caseSensitive: false), '');
     s = s.replaceAll(RegExp(r'\b\d+\s*HP\b', caseSensitive: false), '');
     s = s.replaceAll(RegExp(r"[^a-zA-ZÀ-ÿ0-9\s\-.'vVxXgG]"), '');
-    s = s.trim();
+    s = s.replaceAll(RegExp(r'\s+\d+$'), '').trim(); // stray HP digits; "Porygon2" has no space so survives
     if (s.isEmpty) return null;
     return s;
   }
