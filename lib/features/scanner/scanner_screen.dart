@@ -114,7 +114,7 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
       }
 
       final backCameraIndex = _cameras.indexWhere(
-        (camera) => camera.lensDirection == CameraLensDirection.back,
+            (camera) => camera.lensDirection == CameraLensDirection.back,
       );
       _selectedCameraIndex = backCameraIndex >= 0 ? backCameraIndex : 0;
       await _setupCameraController(_cameras[_selectedCameraIndex]);
@@ -387,12 +387,12 @@ Extract ONLY crisp, unblurred text from this Pokémon card—never guess obscure
   }
 
   Future<void> _executeCardSearchAndSave(
-    String cardName,
-    String? collectorNo, {
-    int? hp,
-    List<String>? attacks,
-    bool isGoldOrFullArt = false,
-  }) async {
+      String cardName,
+      String? collectorNo, {
+        int? hp,
+        List<String>? attacks,
+        bool isGoldOrFullArt = false,
+      }) async {
     final query = cardName.trim();
     if (query.isEmpty) return;
 
@@ -479,12 +479,12 @@ Extract ONLY crisp, unblurred text from this Pokémon card—never guess obscure
   }
 
   CardCandidate? _findExistingSameCard(
-    List<CardCandidate> candidates, {
-    required String cardName,
-    required String? normalizedNumber,
-    required int? hp,
-    required bool isGoldOrFullArt,
-  }) {
+      List<CardCandidate> candidates, {
+        required String cardName,
+        required String? normalizedNumber,
+        required int? hp,
+        required bool isGoldOrFullArt,
+      }) {
     final targetName = cardName.toLowerCase().trim();
 
     // Check current batch items first
@@ -530,9 +530,9 @@ Extract ONLY crisp, unblurred text from this Pokémon card—never guess obscure
   }
 
   Future<void> _handleBatchAutoUpload(
-    Map<String, dynamic> cardData, {
-    bool isGoldOrFullArt = false,
-  }) async {
+      Map<String, dynamic> cardData, {
+        bool isGoldOrFullArt = false,
+      }) async {
     final name = (cardData['name'] ?? 'Unknown').toString().trim();
     final localId = (cardData['localId'] ?? '').toString().trim();
     final normId = normalizeCardNumber(localId) ?? localId.toLowerCase();
@@ -548,9 +548,9 @@ Extract ONLY crisp, unblurred text from this Pokémon card—never guess obscure
   }
 
   Future<void> _processSelectedCard(
-    Map<String, dynamic> cardData, {
-    bool isGoldOrFullArt = false,
-  }) async {
+      Map<String, dynamic> cardData, {
+        bool isGoldOrFullArt = false,
+      }) async {
     final cardId = (cardData['id'] ?? 'unknown').toString();
     final cardDetail = await _tcgClient.getCardDetail(cardId) ?? cardData;
 
@@ -559,9 +559,9 @@ Extract ONLY crisp, unblurred text from this Pokémon card—never guess obscure
     final resolvedName = (cardDetail['name'] ?? cardData['name'] ?? 'Unknown').toString().trim();
     final resolvedLocalId = (cardDetail['localId'] ?? cardData['localId'] ?? '').toString().trim();
     final setName = (cardDetail['set']?['name'] ??
-            cardDetail['set']?['name'] ??
-            cardDetail['setName'] ??
-            'Special Set')
+        cardDetail['set']?['name'] ??
+        cardDetail['setName'] ??
+        'Special Set')
         .toString();
     final firstDex = (cardDetail['dexId'] as List?)?.firstOrNull as int?;
     final variantLabel = isGoldOrFullArt ? 'Special / Foil' : 'Normal';
@@ -587,7 +587,7 @@ Extract ONLY crisp, unblurred text from this Pokémon card—never guess obscure
     late final CardItem cardToSave;
     setState(() {
       final existingIndex = _batchItems.indexWhere(
-        (item) => item.cardId == cardId && item.variant == variantLabel,
+            (item) => item.cardId == cardId && item.variant == variantLabel,
       );
       if (existingIndex >= 0) {
         final existing = _batchItems[existingIndex];
@@ -719,104 +719,104 @@ Extract ONLY crisp, unblurred text from this Pokémon card—never guess obscure
                   Expanded(
                     child: _batchItems.isEmpty
                         ? const Center(
-                            child: Text(
-                              'No cards scanned in this session yet.\nSlide cards underneath the camera!',
-                              style: TextStyle(color: Colors.white54, fontSize: 14),
-                              textAlign: TextAlign.center,
-                            ),
-                          )
+                      child: Text(
+                        'No cards scanned in this session yet.\nSlide cards underneath the camera!',
+                        style: TextStyle(color: Colors.white54, fontSize: 14),
+                        textAlign: TextAlign.center,
+                      ),
+                    )
                         : ListView.builder(
-                            itemCount: _batchItems.length,
-                            itemBuilder: (context, index) {
-                              final item = _batchItems[index];
-                              return Container(
-                                margin: const EdgeInsets.only(bottom: 10),
-                                padding: const EdgeInsets.all(10),
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFF0E0E10),
-                                  borderRadius: BorderRadius.circular(8),
-                                  border: Border.all(color: const Color(0xFF2A2A30), width: 1.5),
+                      itemCount: _batchItems.length,
+                      itemBuilder: (context, index) {
+                        final item = _batchItems[index];
+                        return Container(
+                          margin: const EdgeInsets.only(bottom: 10),
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF0E0E10),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: const Color(0xFF2A2A30), width: 1.5),
+                          ),
+                          child: Row(
+                            children: [
+                              ClipRRect(
+                                borderRadius: BorderRadius.circular(6),
+                                child: SizedBox(
+                                  width: 44,
+                                  height: 60,
+                                  child: item.localImagePath.startsWith('/') && File(item.localImagePath).existsSync()
+                                      ? Image.file(File(item.localImagePath), fit: BoxFit.cover)
+                                      : item.localImagePath.startsWith('http')
+                                      ? Image.network(item.localImagePath, fit: BoxFit.cover, errorBuilder: (c, e, s) => const Icon(Icons.style, color: Colors.white54))
+                                      : const Icon(Icons.style, color: Colors.white54),
                                 ),
-                                child: Row(
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    ClipRRect(
-                                      borderRadius: BorderRadius.circular(6),
-                                      child: SizedBox(
-                                        width: 44,
-                                        height: 60,
-                                        child: item.localImagePath.startsWith('/') && File(item.localImagePath).existsSync()
-                                            ? Image.file(File(item.localImagePath), fit: BoxFit.cover)
-                                            : item.localImagePath.startsWith('http')
-                                                ? Image.network(item.localImagePath, fit: BoxFit.cover, errorBuilder: (c, e, s) => const Icon(Icons.style, color: Colors.white54))
-                                                : const Icon(Icons.style, color: Colors.white54),
-                                      ),
+                                    Text(
+                                      item.name,
+                                      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
                                     ),
-                                    const SizedBox(width: 12),
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment: CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            item.name,
-                                            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14),
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                          ),
-                                          const SizedBox(height: 4),
-                                          Text(
-                                            'No. ${item.collectorNumber ?? '---'} • ${item.variant}',
-                                            style: const TextStyle(color: Colors.white70, fontSize: 12),
-                                          ),
-                                          const SizedBox(height: 4),
-                                          Text(
-                                            '\$${item.priceUsd?.toStringAsFixed(2) ?? '0.00'} each',
-                                            style: const TextStyle(color: Color(0xFF7CFFB2), fontSize: 12, fontFamily: 'monospace'),
-                                          ),
-                                        ],
-                                      ),
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      'No. ${item.collectorNumber ?? '---'} • ${item.variant}',
+                                      style: const TextStyle(color: Colors.white70, fontSize: 12),
                                     ),
-                                    Row(
-                                      children: [
-                                        IconButton(
-                                          icon: const Icon(Icons.remove_circle_outline, color: Colors.white54, size: 20),
-                                          onPressed: () async {
-                                            if (item.quantity > 1) {
-                                              final newQty = item.quantity - 1;
-                                              await DatabaseHelper.instance.updateQuantity(item.id!, newQty);
-                                              setModalState(() {
-                                                _batchItems[index] = item.copyWith(quantity: newQty);
-                                              });
-                                              setState(() {});
-                                            } else if (item.id != null) {
-                                              await DatabaseHelper.instance.deleteCard(item.id!);
-                                              setModalState(() {
-                                                _batchItems.removeAt(index);
-                                              });
-                                              setState(() {});
-                                            }
-                                          },
-                                        ),
-                                        Text('${item.quantity}', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontFamily: 'monospace')),
-                                        IconButton(
-                                          icon: const Icon(Icons.add_circle_outline, color: Color(0xFF7CFFB2), size: 20),
-                                          onPressed: () async {
-                                            final newQty = item.quantity + 1;
-                                            if (item.id != null) {
-                                              await DatabaseHelper.instance.updateQuantity(item.id!, newQty);
-                                              setModalState(() {
-                                                _batchItems[index] = item.copyWith(quantity: newQty);
-                                              });
-                                              setState(() {});
-                                            }
-                                          },
-                                        ),
-                                      ],
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      '\$${item.priceUsd?.toStringAsFixed(2) ?? '0.00'} each',
+                                      style: const TextStyle(color: Color(0xFF7CFFB2), fontSize: 12, fontFamily: 'monospace'),
                                     ),
                                   ],
                                 ),
-                              );
-                            },
+                              ),
+                              Row(
+                                children: [
+                                  IconButton(
+                                    icon: const Icon(Icons.remove_circle_outline, color: Colors.white54, size: 20),
+                                    onPressed: () async {
+                                      if (item.quantity > 1) {
+                                        final newQty = item.quantity - 1;
+                                        await DatabaseHelper.instance.updateQuantity(item.id!, newQty);
+                                        setModalState(() {
+                                          _batchItems[index] = item.copyWith(quantity: newQty);
+                                        });
+                                        setState(() {});
+                                      } else if (item.id != null) {
+                                        await DatabaseHelper.instance.deleteCard(item.id!);
+                                        setModalState(() {
+                                          _batchItems.removeAt(index);
+                                        });
+                                        setState(() {});
+                                      }
+                                    },
+                                  ),
+                                  Text('${item.quantity}', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontFamily: 'monospace')),
+                                  IconButton(
+                                    icon: const Icon(Icons.add_circle_outline, color: Color(0xFF7CFFB2), size: 20),
+                                    onPressed: () async {
+                                      final newQty = item.quantity + 1;
+                                      if (item.id != null) {
+                                        await DatabaseHelper.instance.updateQuantity(item.id!, newQty);
+                                        setModalState(() {
+                                          _batchItems[index] = item.copyWith(quantity: newQty);
+                                        });
+                                        setState(() {});
+                                      }
+                                    },
+                                  ),
+                                ],
+                              ),
+                            ],
                           ),
+                        );
+                      },
+                    ),
                   ),
                 ],
               ),
@@ -1044,10 +1044,10 @@ Extract ONLY crisp, unblurred text from this Pokémon card—never guess obscure
                 builder: (_, v, unused) => v == null
                     ? const SizedBox.shrink()
                     : Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                        decoration: BoxDecoration(color: Colors.black87, borderRadius: BorderRadius.circular(14)),
-                        child: Text(v, style: const TextStyle(color: Colors.white, fontSize: 12)),
-                      ),
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  decoration: BoxDecoration(color: Colors.black87, borderRadius: BorderRadius.circular(14)),
+                  child: Text(v, style: const TextStyle(color: Colors.white, fontSize: 12)),
+                ),
               ),
             ),
           ),

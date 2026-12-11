@@ -137,12 +137,12 @@ String? normalizeCardNumber(String? raw) {
 }
 
 CardCandidate? findBestCardMatch(
-  List<CardCandidate> candidates, {
-  String? scannedName,
-  required String? scannedNumber,
-  required int? scannedHp,
-  required List<String> scannedAbilitiesOrAttacks,
-}) {
+    List<CardCandidate> candidates, {
+      String? scannedName,
+      required String? scannedNumber,
+      required int? scannedHp,
+      required List<String> scannedAbilitiesOrAttacks,
+    }) {
   if (candidates.isEmpty) return null;
 
   final normScanNum = normalizeCardNumber(scannedNumber);
@@ -303,10 +303,10 @@ class CardTextParser {
   static String? sanitizeCollectorNumber(String? raw) {
     if (raw == null || raw.trim().isEmpty) return null;
 
-    // Clean read first: the repair steps below can glue stray symbol digits onto the number
+    // Clean read first (token must start clean, so damaged "o09"/"sVI17" still get repaired): the repair steps below can glue stray symbol digits onto the number
     // (e.g. "E 6 009/163" -> "6009/163").
     final direct = RegExp(
-      r'(?<!\d)((?:SV|TG|GG|SWSH|RC|SVP)?\d{1,4})\s*/\s*((?:SV|TG|GG|SWSH|RC)?\d{1,4})(?!\d)',
+      r'(?<!\S)((?:SV|TG|GG|SWSH|RC|SVP)?\d{1,4})\s*/\s*((?:SV|TG|GG|SWSH|RC)?\d{1,4})(?!\d)',
       caseSensitive: false,
     ).firstMatch(raw);
     if (direct != null) return '${direct.group(1)}/${direct.group(2)}'.toUpperCase();
@@ -322,19 +322,19 @@ class CardTextParser {
     // Convert OCR 'o' or 'O' to '0' when adjacent to digits or slashes
     cleaned = cleaned.replaceAllMapped(
       RegExp(r'([oO]+(?=\d)|(?<=\d)[oO]+|(?<=/)[oO]+|([oO]+(?=/)))'),
-      (m) => '0' * m.group(0)!.length,
+          (m) => '0' * m.group(0)!.length,
     );
 
     // Fix OCR 'l' or 'I' after set prefix or inside digits (e.g. sVI17 -> sV117)
     cleaned = cleaned.replaceAllMapped(
       RegExp(r'(?<=[A-Za-z0-9])[lI](?=\d)'),
-      (_) => '1',
+          (_) => '1',
     );
 
     // Remove spaces within digit sequences around slash (e.g. "1 63" -> "163")
     cleaned = cleaned.replaceAllMapped(
       RegExp(r'(?<=\d|\b[oO0-9]+)\s+(?=\d)'),
-      (_) => '',
+          (_) => '',
     );
 
     final match = collectorNumberRegex.firstMatch(cleaned);

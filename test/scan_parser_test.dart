@@ -42,8 +42,8 @@ void main() {
       expect(CardTextParser.sanitizeCollectorNumber('M o09/163'), '009/163');
       expect(CardTextParser.sanitizeCollectorNumber('MM o09/1 63'), '009/163');
       expect(CardTextParser.sanitizeCollectorNumber('E 009/163'), '009/163');
-    expect(CardTextParser.sanitizeCollectorNumber('I MEG  en 001/132'), '001/132');
-    expect(CardTextParser.sanitizeCollectorNumber('D 038/072'), '038/072');
+      expect(CardTextParser.sanitizeCollectorNumber('I MEG  en 001/132'), '001/132');
+      expect(CardTextParser.sanitizeCollectorNumber('D 038/072'), '038/072');
       expect(CardTextParser.sanitizeCollectorNumber('E009/163'), '009/163');
 
       final result = CardTextParser.parse(['Oddish', 'MW o09/163']);
