@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../data/db/database_helper.dart';
 import '../settings/settings_screen.dart';
+import '../settings/terms_screen.dart';
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
@@ -259,6 +260,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
             }),
             _buildSettingTile(Icons.storage, 'Backup & Data Management', 'Export ZIP backup or inspect database', () {
               Navigator.push(context, MaterialPageRoute(builder: (_) => const SettingsScreen()));
+            }),
+            _buildSettingTile(Icons.gavel_outlined, 'Terms of Use', 'Review Cardex terms and disclaimers', () {
+              Navigator.push(context, MaterialPageRoute(builder: (_) => const TermsScreen()));
             }),
             _buildSettingTile(Icons.info_outline, 'About Cardex', 'v1.1.0+3 (Local-First)', () {
               showAboutDialog(
