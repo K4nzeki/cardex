@@ -33,6 +33,25 @@ subprojects {
             add("implementation", "androidx.concurrent:concurrent-futures-ktx:1.2.0")
         }
     }
+    val configureAndroid = Action<Project> {
+        val androidExtension = extensions.findByName("android")
+        if (androidExtension != null) {
+            try {
+                val method = androidExtension.javaClass.getMethod("setCompileSdk", Int::class.javaPrimitiveType)
+                method.invoke(androidExtension, 37)
+            } catch (e: Exception) {
+                try {
+                    val method = androidExtension.javaClass.getMethod("setCompileSdkVersion", Int::class.javaPrimitiveType)
+                    method.invoke(androidExtension, 37)
+                } catch (e2: Exception) {}
+            }
+        }
+    }
+    if (state.executed) {
+        configureAndroid.execute(this)
+    } else {
+        afterEvaluate(configureAndroid)
+    }
 }
 
 tasks.register<Delete>("clean") {
