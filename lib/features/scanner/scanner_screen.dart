@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
 import 'package:http/http.dart' as http;
+import 'package:image/image.dart' as img;
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 import '../../data/api/tcgdex_client.dart';
@@ -282,15 +284,22 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
 
       int visionMs = 0;
       CardTextParserResult finalParsed = parsed;
+      var fromVision = false;
 
-      if (!finalParsed.isValid || finalParsed.collectorNumber == null) {
+      // Only spend an API call when something card-like is in view (>= 3 OCR lines).
+      if ((!finalParsed.isValid || finalParsed.collectorNumber == null) && lines.length >= 3) {
         final stopwatchVision = Stopwatch()..start();
-        await _callVisionApiFallback(image);
+        final vision = await _callVisionApiFallback(image);
         stopwatchVision.stop();
         visionMs = stopwatchVision.elapsedMilliseconds;
+        if (vision != null) {
+          finalParsed = vision;
+          fromVision = true;
+        }
       }
 
-      final isStableScan = _scanLockDetector.processFrame(finalParsed);
+      // A vision hit is already a confident single-frame read; skip the 3-of-5 lock.
+      final isStableScan = fromVision || _scanLockDetector.processFrame(finalParsed);
 
       stopwatchTotal.stop();
       if (mounted) {
@@ -332,22 +341,130 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
     }
   }
 
-  Future<Map<String, dynamic>?> _callVisionApiFallback(CameraImage image) async {
-    const visionPrompt = '''
-Extract ONLY crisp, unblurred text from this Pokémon card—never guess obscured text. Return ONLY valid JSON:
+  static const _visionKey = String.fromEnvironment('ANTHROPIC_API_KEY');
+  DateTime _lastVisionCall = DateTime.fromMillisecondsSinceEpoch(0);
+
+  // Build with: flutter run --dart-define=ANTHROPIC_API_KEY=sk-ant-...
+  // shortcut: Android NV21 only (grayscale from the Y plane), iOS returns null; add BGRA path if iOS ships.
+  Future<CardTextParserResult?> _callVisionApiFallback(CameraImage image) async {
+    if (_visionKey.isEmpty || _controller == null || !Platform.isAndroid) return null;
+    final now = DateTime.now();
+    if (now.difference(_lastVisionCall).inSeconds < 4) return null;
+    _lastVisionCall = now;
+
+    const visionPrompt = r'''
+You are an expert Pokémon Trading Card Game (TCG) optical analysis and card identification specialist.
+Your task is to analyze the provided camera image of a Pokémon card, overcome visual obstacles (such as foil/holographic glare, textured surfaces, shadows, low-contrast text, or partial obscuration), and extract structured card details optimized for querying the TCGdex API.
+
+### CONTEXT & RULES FOR CARD EXTRACTION:
+1. FOIL & TEXTURE RESILIENCE:
+- Foil, Secret Rare, Full Art, VMAX, VSTAR, ex, shiny, and gold cards often have reflective glare obscuring text. Look carefully across the entire card layout to cross-reference ambiguous letters.
+- Card Name: Located at the top left/top center. Even with holographic shine, reconstruct the name from typography, character forms, and contextual Pokémon lore (e.g. "Charizard", "Pikachu", "Iron Valiant", "Roaring Moon").
+- Collector Number & Set Code: Usually in the bottom left or bottom right (e.g., "024/198", "151/165", "SV2a 123", "SWSH045", "TG12/TG30"). Look for fractional numbers (X/Y) or "X of Y" markers.
+- HP / Stage: Top right HP (e.g. "220 HP", "60 HP"). Stage in top left (e.g., "Basic", "Stage 1", "Stage 2", "VMAX", "VSTAR", "ex", "MEGA").
+- Moves/Abilities: Read text boxes in the middle/lower half to find attack names (e.g., "Dragonite - Energy Hurricane", "Abyssal Press").
+
+2. STRICT NAME NORMALIZATION & VARIANT HANDLING:
+- TCGdex database uses standard English conventions. Strip minor artifact letters or debris.
+- Do NOT alter special regional/variant prefixes if they are official Card name words: "Alolan", "Galarian", "Hisuian", "Paldean", "Radiant", "Shiny", "M ", "Mega", "Prism Star", "Delta Species", "Dark", "Light", "Team Aqua's", "Team Magma's".
+- Handle common suffix forms correctly: "ex", "GX", "V", "VMAX", "VSTAR", "V-UNION", "BREAK", "TAG TEAM", "SP", "Lv.X". Do NOT append "ex" or "V" if it isn't part of the card name (check if it's a normal Pokémon or an ex/V rule box card).
+- Do not make up suffix typos. Normalize capitalization (e.g., "Charizard ex", "Origin Forme Dialga VSTAR", "Alolan Vulpix").
+
+3. TYPO CORRECTION & FUZZY ALIGNMENT:
+- Correct obvious OCR/camera misreads: "0" vs "O", "1" vs "I" vs "l", "S" vs "5", "rn" vs "m", missing dashes, or weird accents (e.g. "Porygon-Z", not "Porygon Z" or "PorygonZ").
+- Check common Pokémon dictionary spellings (e.g., "Meowscarada", "Gholdengo", "Miraidon", "Koraidon", "Chien-Pao", "Ting-Lu", "Chi-Yu", "Wo-Chien").
+
+4. DISAMBIGUATION & COLLECTOR NUMBER MATCHING:
+- Multiple sets can feature the same Pokémon. The exact collector number is critical: extract both the current card index and the set total if visible (e.g., "054/198", "215/197").
+- If the fraction is obscure, look at the set symbol or rarity symbol (e.g., white star, black star, holo star, secret rare gold star, promotion black star promo "SWSH262" or "SVP001").
+
+5. RESPONSE FORMAT:
+Provide your extraction ONLY as a raw, valid JSON object without any markdown wrapping or explanation. Use the following schema:
+
 {
-  "name": "exact Pokémon name including stage/suffix",
-  "hp": 120,
-  "abilities_and_attacks": ["Steely Spirit", "Metal Claw"],
-  "collector_number": "exact bottom number including prefixes like SV087/SV122, TG05/TG30, or 085/159, or null if blurry",
-  "card_treatment": "standard",
-  "confidence": 0.95
+  "name": "Exact Pokémon Card Name (e.g., 'Charizard ex' or 'Alolan Ninetales')",
+  "number": "Collector number as string (e.g., '004/198', '151/165', 'SV012', 'TG14', or null if unreadable)",
+  "setTotal": "Total cards in set as string (e.g., '198', '165', or null)",
+  "setPrefix": "Set code/prefix if visible, e.g. 'SV3', 'SWSH', 'SVP', 'OBF', 'PAR' (or null)",
+  "hp": "HP number as integer (e.g., 220, 60, or null)",
+  "stage": "Basic / Stage 1 / Stage 2 / V / VMAX / VSTAR / ex / null",
+  "rarity": "Common / Uncommon / Rare / Double Rare / Ultra Rare / Special Illustration Rare / Secret Rare / Promo / null",
+  "attacks": ["Attack/Ability Name 1", "Attack/Ability Name 2"],
+  "confidenceScore": 0.0 to 1.0,
+  "hasFoilGlare": true/false,
+  "notes": "Brief observation on distinctive features, e.g. 'Full Art Shiny Charizard ex from Paldean Fates SV054/091'"
 }
 ''';
     try {
-      if (visionPrompt.isEmpty) return null;
-      return null;
-    } catch (_) {
+      final y = image.planes.first;
+      final w = image.width, h = image.height, stride = y.bytesPerRow;
+      final rgb = Uint8List(w * h * 3);
+      for (var r = 0; r < h; r++) {
+        for (var c = 0; c < w; c++) {
+          final v = y.bytes[r * stride + c];
+          final o = (r * w + c) * 3;
+          rgb[o] = v;
+          rgb[o + 1] = v;
+          rgb[o + 2] = v;
+        }
+      }
+      var frame = img.Image.fromBytes(width: w, height: h, bytes: rgb.buffer, numChannels: 3);
+      final rotation = _controller!.description.sensorOrientation;
+      if (rotation != 0) frame = img.copyRotate(frame, angle: rotation);
+
+      final res = await http
+          .post(
+            Uri.https('api.anthropic.com', '/v1/messages'),
+            headers: {
+              'x-api-key': _visionKey,
+              'anthropic-version': '2023-06-01',
+              'content-type': 'application/json',
+            },
+            body: jsonEncode({
+              'model': 'claude-haiku-5-5',
+              'max_tokens': 512,
+              'messages': [
+                {
+                  'role': 'user',
+                  'content': [
+                    {
+                      'type': 'image',
+                      'source': {
+                        'type': 'base64',
+                        'media_type': 'image/jpeg',
+                        'data': base64Encode(img.encodeJpg(frame, quality: 80)),
+                      },
+                    },
+                    {'type': 'text', 'text': visionPrompt},
+                  ],
+                },
+              ],
+            }),
+          )
+          .timeout(const Duration(seconds: 20));
+      if (res.statusCode != 200) return null;
+
+      var text = (jsonDecode(res.body)['content'][0]['text'] as String);
+      text = text.substring(text.indexOf('{'), text.lastIndexOf('}') + 1);
+      final m = jsonDecode(text) as Map<String, dynamic>;
+
+      if (((m['confidenceScore'] as num?) ?? 0) < 0.5) return null;
+      final name = m['name']?.toString().trim();
+      if (name == null || name.isEmpty) return null;
+
+      var number = m['number']?.toString();
+      final total = m['setTotal']?.toString();
+      if (number != null && total != null && RegExp(r'^\d+$').hasMatch(number)) {
+        number = '$number/$total';
+      }
+      return CardTextParserResult(
+        name: name,
+        collectorNumber: CardTextParser.sanitizeCollectorNumber(number),
+        hp: int.tryParse('${m['hp']}'),
+        attacks: [for (final a in (m['attacks'] as List? ?? const [])) a.toString()],
+      );
+    } catch (e) {
+      debugPrint('Vision fallback error: $e');
       return null;
     }
   }
@@ -399,18 +516,13 @@ Extract ONLY crisp, unblurred text from this Pokémon card—never guess obscure
     final normScanNum = normalizeCardNumber(collectorNo);
     final cacheKey = '${query.toLowerCase()}|${normScanNum ?? ''}|${hp ?? ''}';
 
-    List<dynamic> results = [];
-    if (_lookupCache.containsKey(cacheKey)) {
-      final cached = _lookupCache[cacheKey];
-      if (cached is List && cached.isNotEmpty) {
-        results = cached;
-      }
-    } else {
-      results = await _tcgClient.searchCards(query);
-      if (results.isNotEmpty) {
-        _lookupCache[cacheKey] = results;
-      }
+    var hit = _lookupCache[cacheKey] as _SearchHit?;
+    if (hit == null) {
+      hit = await _searchWithFallbacks(query, normScanNum);
+      if (hit.results.isNotEmpty) _lookupCache[cacheKey] = hit;
     }
+    final results = hit.results;
+    final matchName = hit.name;
 
     if (results.isEmpty) {
       _hint.value = 'No match: $query';
@@ -441,7 +553,7 @@ Extract ONLY crisp, unblurred text from this Pokémon card—never guess obscure
     // 2. Only accept a candidate supported by the scanned card details.
     CardCandidate? chosen = findBestCardMatch(
       candidates,
-      scannedName: cardName,
+      scannedName: matchName,
       scannedNumber: collectorNo,
       scannedHp: hp,
       scannedAbilitiesOrAttacks: attacks ?? const [],
@@ -450,23 +562,33 @@ Extract ONLY crisp, unblurred text from this Pokémon card—never guess obscure
     // Strict match was ambiguous (same name+number in several sets). Never guess without a
     // number; break ties by the printed set total (009/163 -> set with 163 cards).
     if (chosen == null) {
-      final n = normalizeCardName(query);
-      final sameName = candidates.where((c) => normalizeCardName(c.name) == n).toList();
-      final byNum = (sameName.isNotEmpty ? sameName : candidates)
+      final sameName = candidates.where((c) => namesMatch(c.name, matchName)).toList();
+      // Broad (partial-name) hits must match the name; otherwise any card with that number would win.
+      final byNum = (sameName.isNotEmpty || hit.broad ? sameName : candidates)
           .where((c) => normScanNum != null && normalizeCardNumber(c.localId) == normScanNum)
           .toList();
       if (byNum.isEmpty) {
-        _hint.value = 'No match: $query ${collectorNo ?? '(number not read)'}';
-        return;
-      }
-      chosen = byNum.first;
-      final total = int.tryParse(RegExp(r'/\D*0*(\d+)').firstMatch(collectorNo ?? '')?.group(1) ?? '');
-      if (total != null && byNum.length > 1) {
-        for (final c in byNum) {
-          final d = await _tcgClient.getCardDetail(c.id);
-          if (d?['set']?['cardCount']?['official'] == total) {
-            chosen = c;
-            break;
+        // Name is right but number unreadable/unmatched: let the user pick instead of discarding.
+        if (sameName.isEmpty || sameName.length > 6) {
+          _hint.value = 'No match: $query ${collectorNo ?? '(number not read)'}';
+          return;
+        }
+        chosen = await _pickCandidate(sameName);
+        if (chosen == null) {
+          _lastScanHoldTime = DateTime.now().add(const Duration(seconds: 8));
+          _hint.value = 'No match: $query ${collectorNo ?? '(number not read)'}';
+          return;
+        }
+      } else {
+        chosen = byNum.first;
+        final total = int.tryParse(RegExp(r'/\D*0*(\d+)').firstMatch(collectorNo ?? '')?.group(1) ?? '');
+        if (total != null && byNum.length > 1) {
+          for (final c in byNum) {
+            final d = await _tcgClient.getCardDetail(c.id);
+            if (d?['set']?['cardCount']?['official'] == total) {
+              chosen = c;
+              break;
+            }
           }
         }
       }
@@ -475,6 +597,51 @@ Extract ONLY crisp, unblurred text from this Pokémon card—never guess obscure
     await _handleBatchAutoUpload(
       chosen!.rawData,
       isGoldOrFullArt: isGoldOrFullArt,
+    );
+  }
+
+  /// Tries number+name, name spellings, then name fragments (prefix/suffix) so one OCR typo still finds the card.
+  Future<_SearchHit> _searchWithFallbacks(String query, String? num) async {
+    if (num != null && RegExp(r'^\d+$').hasMatch(num)) {
+      for (final id in {num, num.padLeft(3, '0')}) {
+        final r = await _tcgClient.searchCards(query, localId: id);
+        if (r.isNotEmpty) return _SearchHit(r, query);
+      }
+    }
+    for (final v in nameVariants(query)) {
+      final r = await _tcgClient.searchCards(v);
+      if (r.isNotEmpty) return _SearchHit(r, v);
+    }
+    final word = query.split(RegExp(r'\s+')).first;
+    if (word.length >= 5) {
+      for (final frag in [word.substring(0, 4), word.substring(word.length - 4)]) {
+        final r = await _tcgClient.searchCards(frag);
+        if (r.isNotEmpty) return _SearchHit(r, query, broad: true);
+      }
+    }
+    return _SearchHit(const [], query);
+  }
+
+  Future<CardCandidate?> _pickCandidate(List<CardCandidate> options) async {
+    if (!mounted) return null;
+    return showModalBottomSheet<CardCandidate>(
+      context: context,
+      builder: (ctx) => ListView(
+        shrinkWrap: true,
+        children: [
+          for (final c in options)
+            ListTile(
+              leading: Image.network(
+                _resolveRemoteImageUrl(c.rawData['image']) ?? '',
+                width: 40,
+                errorBuilder: (_, __, ___) => const Icon(Icons.style),
+              ),
+              title: Text(c.name),
+              subtitle: Text('#${c.localId ?? ''} · ${c.id}'),
+              onTap: () => Navigator.pop(ctx, c),
+            ),
+        ],
+      ),
     );
   }
 
@@ -1174,4 +1341,11 @@ Extract ONLY crisp, unblurred text from this Pokémon card—never guess obscure
       ),
     );
   }
+}
+
+class _SearchHit {
+  final List<dynamic> results;
+  final String name;
+  final bool broad;
+  const _SearchHit(this.results, this.name, {this.broad = false});
 }

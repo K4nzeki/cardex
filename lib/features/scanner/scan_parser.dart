@@ -155,7 +155,7 @@ CardCandidate? findBestCardMatch(
   var matchingNameCount = 0;
 
   for (final card in candidates) {
-    if (normScanName != null && normalizeCardName(card.name) != normScanName) {
+    if (normScanName != null && !namesMatch(card.name, scannedName)) {
       continue;
     }
     matchingNameCount++;
@@ -201,7 +201,10 @@ CardCandidate? findBestCardMatch(
     ...best.attacks.map((a) => a.toLowerCase().trim()),
   };
   final hasMoveEvidence = normMoves.isNotEmpty && bestMoves.intersection(normMoves).isNotEmpty;
-  final hasUniqueNameEvidence = normScanName != null && matchingNameCount == 1;
+  // Fuzzy (typo-tolerant) name hits need a number or move to back them up.
+  final hasUniqueNameEvidence = normScanName != null &&
+      matchingNameCount == 1 &&
+      normalizeCardName(best.name) == normScanName;
 
   return hasExactNumber || hasMoveEvidence || hasUniqueNameEvidence ? best : null;
 }
@@ -212,6 +215,48 @@ String? normalizeCardName(String? name) {
       .toLowerCase()
       .replaceAll(RegExp(r"[^a-zA-ZÀ-ÿ0-9]"), '')
       .trim();
+}
+
+int editDistance(String a, String b) {
+  var prev = List<int>.generate(b.length + 1, (i) => i);
+  for (var i = 1; i <= a.length; i++) {
+    final cur = List<int>.filled(b.length + 1, 0)..[0] = i;
+    for (var j = 1; j <= b.length; j++) {
+      cur[j] = math.min(
+        math.min(cur[j - 1], prev[j]) + 1,
+        prev[j - 1] + (a[i - 1] == b[j - 1] ? 0 : 1),
+      );
+    }
+    prev = cur;
+  }
+  return prev[b.length];
+}
+
+/// Typo-tolerant name compare: 1 edit allowed, 2 for names longer than 10 chars.
+/// Uses the shorter name's length so "Charizard" never matches "Charizard ex".
+bool namesMatch(String? a, String? b) {
+  final x = normalizeCardName(a);
+  final y = normalizeCardName(b);
+  if (x == null || y == null) return false;
+  return editDistance(x, y) <= (math.min(x.length, y.length) > 10 ? 2 : 1);
+}
+
+/// Alternate spellings to query when the printed name is not in TCGdex as-is.
+List<String> nameVariants(String name) {
+  final noPrefix = name.replaceFirst(
+    RegExp(r'^(Alolan|Galarian|Hisuian|Paldean|Radiant|Shiny|Mega|M)\s+', caseSensitive: false),
+    '',
+  );
+  final noSuffix = noPrefix.replaceFirst(
+    RegExp(r'\s+(ex|GX|V|VMAX|VSTAR|BREAK)$', caseSensitive: false),
+    '',
+  );
+  return {
+    name,
+    noPrefix,
+    noSuffix,
+    if (noSuffix == noPrefix) '$noPrefix ex',
+  }.where((s) => s.isNotEmpty).toList();
 }
 
 class ScanResult {

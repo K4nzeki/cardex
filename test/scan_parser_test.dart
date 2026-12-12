@@ -271,4 +271,31 @@ void main() {
       expect(best, isNull);
     });
   });
+
+  group('Fuzzy name matching', () {
+    test('editDistance and namesMatch tolerate one typo, not a suffix swap', () {
+      expect(editDistance('charzard', 'charizard'), 1);
+      expect(namesMatch('Charzard', 'Charizard'), isTrue);
+      expect(namesMatch('Charizard', 'Charizard ex'), isFalse);
+    });
+
+    test('nameVariants strips regional prefix and toggles ex', () {
+      expect(nameVariants('Alolan Vulpix'), ['Alolan Vulpix', 'Vulpix', 'Vulpix ex']);
+      expect(nameVariants('Charizard ex'), ['Charizard ex', 'Charizard']);
+    });
+
+    test('findBestCardMatch accepts a typo name only with exact number', () {
+      final cards = [
+        CardCandidate.fromMap({'id': 'sv03-004', 'name': 'Charizard', 'localId': '004'}),
+      ];
+      expect(
+        findBestCardMatch(cards, scannedName: 'Charzard', scannedNumber: '004/197', scannedHp: null, scannedAbilitiesOrAttacks: const []),
+        isNotNull,
+      );
+      expect(
+        findBestCardMatch(cards, scannedName: 'Charzard', scannedNumber: null, scannedHp: null, scannedAbilitiesOrAttacks: const []),
+        isNull,
+      );
+    });
+  });
 }
