@@ -15,6 +15,7 @@ flutter run
 flutter pub upgrade
 flutter pub upgrade --major-versions
 ```
+
 - `flutter clean` removes generated build artifacts.
 - `flutter pub get` installs the dependencies declared by the project.
 - `flutter analyze` checks the Dart code for errors and lints.
