@@ -70,6 +70,14 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
   // Live "what the scanner sees" chip; ValueNotifier avoids full-screen rebuilds.
   final ValueNotifier<String?> _hint = ValueNotifier(null);
 
+  // Zoom & Tap-to-Focus camera controls
+  double _minZoomLevel = 1.0;
+  double _maxZoomLevel = 1.0;
+  double _currentZoomLevel = 1.0;
+  double _baseZoomLevel = 1.0;
+  Offset? _focusPointOffset;
+  Timer? _focusRingTimer;
+
   @override
   void initState() {
     super.initState();
@@ -81,6 +89,7 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _stopStream();
+    _focusRingTimer?.cancel();
     final controller = _controller;
     final setup = _controllerSetup;
     if (controller != null) {
@@ -169,8 +178,15 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
       await controller.initialize();
       if (!mounted || !identical(_controller, controller)) return;
       try {
+        _minZoomLevel = await controller.getMinZoomLevel();
+        _maxZoomLevel = await controller.getMaxZoomLevel();
+        _currentZoomLevel = 1.0;
+      } catch (_) {}
+
+      try {
         await _controller!.setFocusMode(FocusMode.auto);
         await _controller!.setFocusPoint(const Offset(0.5, 0.5));
+        await _controller!.setExposureMode(ExposureMode.auto);
       } catch (_) {}
 
       if (_isTorchOn) {
@@ -208,6 +224,96 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
     _selectedCameraIndex = (_selectedCameraIndex + 1) % _cameras.length;
     setState(() => _isInitialized = false);
     await _setupCameraController(_cameras[_selectedCameraIndex]);
+  }
+
+  Future<void> _onTapToFocus(TapDownDetails details, BoxConstraints constraints) async {
+    if (_controller == null || !_controller!.value.isInitialized) return;
+
+    final x = details.localPosition.dx / constraints.maxWidth;
+    final y = details.localPosition.dy / constraints.maxHeight;
+
+    setState(() {
+      _focusPointOffset = details.localPosition;
+    });
+
+    _focusRingTimer?.cancel();
+    _focusRingTimer = Timer(const Duration(milliseconds: 1200), () {
+      if (mounted) {
+        setState(() => _focusPointOffset = null);
+      }
+    });
+
+    try {
+      final point = Offset(x.clamp(0.0, 1.0), y.clamp(0.0, 1.0));
+      await _controller!.setFocusPoint(point);
+      await _controller!.setFocusMode(FocusMode.auto);
+      await _controller!.setExposurePoint(point);
+      await _controller!.setExposureMode(ExposureMode.auto);
+    } catch (e) {
+      debugPrint('Tap to focus error: $e');
+    }
+  }
+
+  void _onScaleStart(ScaleStartDetails details) {
+    _baseZoomLevel = _currentZoomLevel;
+  }
+
+  Future<void> _onScaleUpdate(ScaleUpdateDetails details) async {
+    if (_controller == null || !_controller!.value.isInitialized) return;
+    final zoom = ((_baseZoomLevel * details.scale).clamp(_minZoomLevel, math.min(_maxZoomLevel, 5.0))).toDouble();
+    if ((zoom - _currentZoomLevel).abs() > 0.05) {
+      _currentZoomLevel = zoom;
+      try {
+        await _controller!.setZoomLevel(zoom);
+        if (mounted) setState(() {});
+      } catch (e) {
+        debugPrint('Zoom error: $e');
+      }
+    }
+  }
+
+  Widget _buildCameraView() {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        return GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTapDown: (details) => _onTapToFocus(details, constraints),
+          onScaleStart: _onScaleStart,
+          onScaleUpdate: _onScaleUpdate,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              Center(child: CameraPreview(_controller!)),
+              if (_focusPointOffset != null)
+                Positioned(
+                  left: _focusPointOffset!.dx - 28,
+                  top: _focusPointOffset!.dy - 28,
+                  child: TweenAnimationBuilder<double>(
+                    tween: Tween(begin: 1.4, end: 1.0),
+                    duration: const Duration(milliseconds: 250),
+                    builder: (context, scale, child) {
+                      return Transform.scale(
+                        scale: scale,
+                        child: Container(
+                          width: 56,
+                          height: 56,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            border: Border.all(color: const Color(0xFFEAB308), width: 2.0),
+                          ),
+                          child: const Center(
+                            child: Icon(Icons.center_focus_weak, color: Color(0xFFEAB308), size: 24),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
+    );
   }
 
   Future<void> _startStream() async {
@@ -1251,10 +1357,28 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
       body: Stack(
         fit: StackFit.expand,
         children: [
-          // Full-frame Camera Preview (No restrictive blue box overlay)
-          Center(
-            child: CameraPreview(_controller!),
-          ),
+          // Full-frame Camera Preview with Tap-to-Focus & Pinch-to-Zoom
+          _buildCameraView(),
+
+          if (_currentZoomLevel > 1.01)
+            Positioned(
+              bottom: 120,
+              left: 0,
+              right: 0,
+              child: Center(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withValues(alpha: 0.7),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Text(
+                    '${_currentZoomLevel.toStringAsFixed(1)}x',
+                    style: const TextStyle(color: Color(0xFFEAB308), fontWeight: FontWeight.bold, fontSize: 12),
+                  ),
+                ),
+              ),
+            ),
 
           // Green flash border on successful scan lock
           AnimatedContainer(
