@@ -4,6 +4,67 @@ import 'dart:typed_data';
 ///
 /// Kept free of Flutter/camera imports so it can be unit-tested with plain bytes.
 class FrameConverter {
+  /// Converts a camera NV21 frame to RGB.
+  ///
+  /// With [ImageFormatGroup.nv21] the frame arrives as ONE plane: the Y rows
+  /// (each [yStride] bytes) followed by the interleaved VU rows. Older
+  /// YUV_420_888 streams arrive as separate Y and VU planes, passed as [vu]/[vuStride].
+  /// Returns null when the planes are too short for the given dimensions.
+  static Uint8List? nv21PlanesToRgb({
+    required Uint8List y,
+    required int yStride,
+    Uint8List? vu,
+    int? vuStride,
+    required int width,
+    required int height,
+  }) {
+    final Uint8List chroma;
+    final int chromaStride;
+    if (vu != null && vuStride != null) {
+      chroma = vu;
+      chromaStride = vuStride;
+    } else {
+      final ySize = yStride * height;
+      final chromaSize = yStride * ((height + 1) ~/ 2);
+      if (y.length < ySize + chromaSize) return null;
+      chroma = Uint8List.sublistView(y, ySize, ySize + chromaSize);
+      chromaStride = yStride;
+    }
+    if (y.length < yStride * height ||
+        chroma.length < chromaStride * ((height + 1) ~/ 2)) {
+      return null;
+    }
+    return nv21ToRgb(
+      y: y,
+      yStride: yStride,
+      vu: chroma,
+      vuStride: chromaStride,
+      width: width,
+      height: height,
+    );
+  }
+
+  /// Clockwise rotation (0/90/180/270) ML Kit needs for a camera frame.
+  ///
+  /// [sensorOrientation] is the angle the sensor is mounted at;
+  /// [deviceOrientationDegrees] is 0 when the device is upright (portrait).
+  /// Front cameras mirror, so their compensation runs the other way.
+  /// Returns null for values that are not multiples of 90 degrees.
+  static int? compensatedRotationDegrees({
+    required int sensorOrientation,
+    required bool isFrontCamera,
+    required int deviceOrientationDegrees,
+  }) {
+    int mod360(int v) => ((v % 360) + 360) % 360;
+    if (mod360(sensorOrientation) % 90 != 0 ||
+        mod360(deviceOrientationDegrees) % 90 != 0) {
+      return null;
+    }
+    final rotation = isFrontCamera
+        ? mod360(sensorOrientation + deviceOrientationDegrees)
+        : mod360(sensorOrientation - deviceOrientationDegrees);
+    return rotation % 90 == 0 ? rotation : null;
+  }
   const FrameConverter._();
 
   static int _clamp(num v) => v < 0 ? 0 : (v > 255 ? 255 : v.round());

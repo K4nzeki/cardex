@@ -67,15 +67,20 @@ class TitleReader {
       final w = image.width, h = image.height;
       final Uint8List rgb;
       if (defaultTargetPlatform == TargetPlatform.android) {
-        if (image.planes.length < 2) return null;
-        rgb = FrameConverter.nv21ToRgb(
-          y: image.planes[0].bytes,
-          yStride: image.planes[0].bytesPerRow,
-          vu: image.planes[1].bytes,
-          vuStride: image.planes[1].bytesPerRow,
+        if (image.planes.isEmpty) return null;
+        final plane0 = image.planes.first;
+        final converted = FrameConverter.nv21PlanesToRgb(
+          y: plane0.bytes,
+          yStride: plane0.bytesPerRow,
+          vu: image.planes.length > 1 ? image.planes[1].bytes : null,
+          vuStride: image.planes.length > 1
+              ? image.planes[1].bytesPerRow
+              : null,
           width: w,
           height: h,
         );
+        if (converted == null) return null;
+        rgb = converted;
       } else {
         rgb = FrameConverter.bgraToRgb(
           bytes: image.planes.first.bytes,

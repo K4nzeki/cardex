@@ -182,7 +182,7 @@ class _ScannerScreenState extends State<ScannerScreen>
       ResolutionPreset.high,
       enableAudio: false,
       imageFormatGroup: Platform.isAndroid
-          ? ImageFormatGroup.yuv420
+          ? ImageFormatGroup.nv21
           : ImageFormatGroup.bgra8888,
     );
     _controller = controller;
@@ -573,8 +573,9 @@ class _ScannerScreenState extends State<ScannerScreen>
         _lastSeenCommitted = DateTime.now();
       }
     } catch (e) {
+      // A single bad frame (e.g. an ML Kit conversion hiccup) must not take over
+      // the live hint banner; the next frame usually succeeds on its own.
       debugPrint('Scanner processing error: $e');
-      _hint.value = 'Error: $e';
     } finally {
       _isBusy = false;
     }
@@ -727,15 +728,19 @@ class _ScannerScreenState extends State<ScannerScreen>
       final w = image.width, h = image.height;
       final Uint8List rgb;
       if (Platform.isAndroid) {
-        if (image.planes.length < 2) return null;
-        rgb = FrameConverter.nv21ToRgb(
-          y: image.planes[0].bytes,
-          yStride: image.planes[0].bytesPerRow,
-          vu: image.planes[1].bytes,
-          vuStride: image.planes[1].bytesPerRow,
+        final plane0 = image.planes.first;
+        final converted = FrameConverter.nv21PlanesToRgb(
+          y: plane0.bytes,
+          yStride: plane0.bytesPerRow,
+          vu: image.planes.length > 1 ? image.planes[1].bytes : null,
+          vuStride: image.planes.length > 1
+              ? image.planes[1].bytesPerRow
+              : null,
           width: w,
           height: h,
         );
+        if (converted == null) return null;
+        rgb = converted;
       } else {
         rgb = FrameConverter.bgraToRgb(
           bytes: image.planes.first.bytes,
@@ -1578,54 +1583,74 @@ class _ScannerScreenState extends State<ScannerScreen>
   }
 
   InputImage? _inputImageFromCameraImage(CameraImage image) {
-    if (_controller == null) return null;
-    final camera = _controller!.description;
-    final sensorOrientation = camera.sensorOrientation;
+    final controller = _controller;
+    if (controller == null || image.planes.isEmpty) return null;
+    final camera = controller.description;
 
-    InputImageRotation rotation = InputImageRotation.rotation0deg;
-    switch (sensorOrientation) {
-      case 90:
-        rotation = InputImageRotation.rotation90deg;
-        break;
-      case 180:
-        rotation = InputImageRotation.rotation180deg;
-        break;
-      case 270:
-        rotation = InputImageRotation.rotation270deg;
-        break;
-      case 0:
-      default:
-        rotation = InputImageRotation.rotation0deg;
-        break;
+    // ML Kit only accepts the raw format the camera reported. Never guess:
+    // a mismatch is what surfaces as InputImageConverterError on Android.
+    final format = InputImageFormatValue.fromRawValue(image.format.raw);
+    if (format == null) {
+      debugPrint(
+        'Unsupported CameraImage format raw=${image.format.raw} — skipping frame',
+      );
+      return null;
     }
-
-    final format = Platform.isAndroid
-        ? InputImageFormat.yuv_420_888
-        : InputImageFormat.bgra8888;
 
     if (Platform.isAndroid) {
-      int totalLength = 0;
-      for (final plane in image.planes) {
-        totalLength += plane.bytes.length;
+      // imageFormatGroup:nv21 delivers ONE packed plane (Y rows then VU rows).
+      // Anything else (e.g. a 3-plane YUV_420_888 stream) cannot be handed to
+      // ML Kit as-is, so skip the frame instead of failing it.
+      if (image.planes.length != 1 || format != InputImageFormat.nv21) {
+        debugPrint(
+          'Android frame is not single-plane NV21 '
+          '(planes=${image.planes.length}, format=$format) — skipping frame',
+        );
+        return null;
       }
-      final allBytes = Uint8List(totalLength);
-      int offset = 0;
-      for (final plane in image.planes) {
-        allBytes.setRange(offset, offset + plane.bytes.length, plane.bytes);
-        offset += plane.bytes.length;
-      }
-
-      return InputImage.fromBytes(
-        bytes: allBytes,
-        metadata: InputImageMetadata(
-          size: Size(image.width.toDouble(), image.height.toDouble()),
-          rotation: rotation,
-          format: format,
-          bytesPerRow: image.planes.first.bytesPerRow,
-        ),
-      );
     }
-    return null;
+
+    final deviceOrientation = _deviceOrientationDegrees();
+    if (deviceOrientation == null) return null;
+    final rotationDegrees = FrameConverter.compensatedRotationDegrees(
+      sensorOrientation: camera.sensorOrientation,
+      isFrontCamera: camera.lensDirection == CameraLensDirection.front,
+      deviceOrientationDegrees: deviceOrientation,
+    );
+    final rotation = rotationDegrees == null
+        ? null
+        : InputImageRotationValue.fromRawValue(rotationDegrees);
+    if (rotation == null) {
+      debugPrint(
+        'Unsupported sensor/device orientation '
+        '(sensor=${camera.sensorOrientation}, device=$deviceOrientation) — skipping frame',
+      );
+      return null;
+    }
+
+    return InputImage.fromBytes(
+      bytes: image.planes.first.bytes,
+      metadata: InputImageMetadata(
+        size: Size(image.width.toDouble(), image.height.toDouble()),
+        rotation: rotation,
+        format: format,
+        bytesPerRow: image.planes.first.bytesPerRow,
+      ),
+    );
+  }
+
+  /// Device tilt in degrees clockwise from upright, or null while unavailable.
+  ///
+  /// The app locks itself to portrait (see main.dart), so this is normally 0;
+  /// it stays front/back aware so rotation remains correct if that ever changes
+  /// or the platform reports a transient orientation.
+  int? _deviceOrientationDegrees() {
+    final orientation = MediaQuery.maybeOf(context)?.orientation;
+    if (orientation == null) return null;
+    return switch (orientation) {
+      Orientation.portrait => 0,
+      Orientation.landscape => 90,
+    };
   }
 
   @override

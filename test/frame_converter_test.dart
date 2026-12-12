@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 import 'package:cardex/features/scanner/frame_converter.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:google_mlkit_commons/google_mlkit_commons.dart';
 
 void main() {
   group('FrameConverter.nv21ToRgb', () {
@@ -28,6 +29,79 @@ void main() {
       expect(rgb[3], 60);
       expect(rgb[6], 70);
       expect(rgb[9], 80);
+    });
+  });
+
+  group('FrameConverter.nv21PlanesToRgb', () {
+    test('splits a single-plane NV21 frame into Y and VU rows', () {
+      // width 2, height 2, stride 2: Y = [10,20,30,40], VU row = [128,128]
+      final plane = Uint8List.fromList([10, 20, 30, 40, 128, 128]);
+      final rgb = FrameConverter.nv21PlanesToRgb(y: plane, yStride: 2, width: 2, height: 2);
+      expect(rgb, [10, 10, 10, 20, 20, 20, 30, 30, 30, 40, 40, 40]);
+    });
+
+    test('accepts separate Y/VU planes (legacy YUV stream)', () {
+      final y = Uint8List.fromList([10, 20, 30, 40]);
+      final vu = Uint8List.fromList([128, 128]);
+      final rgb = FrameConverter.nv21PlanesToRgb(y: y, yStride: 2, vu: vu, vuStride: 2, width: 2, height: 2);
+      expect(rgb, [10, 10, 10, 20, 20, 20, 30, 30, 30, 40, 40, 40]);
+    });
+
+    test('single-plane frame respects row stride padding', () {
+      // stride 4, width 2: Y rows carry 2 pad bytes, VU row is 128,128 + pad
+      final plane = Uint8List.fromList([50, 60, 99, 99, 70, 80, 99, 99, 128, 128, 0, 0]);
+      final rgb = FrameConverter.nv21PlanesToRgb(y: plane, yStride: 4, width: 2, height: 2);
+      expect(rgb, [50, 50, 50, 60, 60, 60, 70, 70, 70, 80, 80, 80]);
+    });
+
+    test('returns null when the plane is too short', () {
+      final plane = Uint8List.fromList([10, 20, 30, 40]); // missing VU row
+      expect(FrameConverter.nv21PlanesToRgb(y: plane, yStride: 2, width: 2, height: 2), isNull);
+    });
+  });
+
+  group('FrameConverter.compensatedRotationDegrees', () {
+    int? rotation(int sensor, {bool front = false, int device = 0}) =>
+        FrameConverter.compensatedRotationDegrees(
+          sensorOrientation: sensor,
+          isFrontCamera: front,
+          deviceOrientationDegrees: device,
+        );
+
+    test('back camera, upright device: rotation equals sensor orientation', () {
+      expect(rotation(90), 90);
+      expect(rotation(270), 270);
+      expect(rotation(0), 0);
+    });
+
+    test('back camera, device rotated 90 clockwise: subtract device angle', () {
+      expect(rotation(90, device: 90), 0);
+      expect(rotation(90, device: 270), 180);
+    });
+
+    test('front camera mirrors: add device angle', () {
+      expect(rotation(270, front: true), 270);
+      expect(rotation(270, front: true, device: 90), 0);
+      expect(rotation(270, front: true, device: 270), 180);
+    });
+
+    test('matches the google_mlkit InputImageRotation raw values', () {
+      InputImageRotation required(int degrees) =>
+          InputImageRotation.values.firstWhere((r) => r.rawValue == degrees);
+      expect(required(rotation(90)!), InputImageRotation.rotation90deg);
+      expect(required(rotation(180)!), InputImageRotation.rotation180deg);
+      expect(required(rotation(270)!), InputImageRotation.rotation270deg);
+      expect(required(rotation(0)!), InputImageRotation.rotation0deg);
+      expect(
+        InputImageFormatValue.fromRawValue(17), // android.graphics.ImageFormat.NV21
+        InputImageFormat.nv21,
+      );
+      expect(InputImageFormatValue.fromRawValue(999999), isNull);
+    });
+
+    test('rejects non-right-angle orientations', () {
+      expect(rotation(45), isNull);
+      expect(rotation(90, device: 45), isNull);
     });
   });
 
