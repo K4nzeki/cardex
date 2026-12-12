@@ -213,10 +213,10 @@ CardCandidate? findBestCardMatch(
 /// candidates that agree best with the attack/ability names and HP read from the card.
 /// Returns [detailed] unchanged when nothing agrees, so the caller can still ask the user.
 List<CardCandidate> narrowByDetails(
-  List<CardCandidate> detailed, {
-  int? scannedHp,
-  required List<String> scannedMoves,
-}) {
+    List<CardCandidate> detailed, {
+      int? scannedHp,
+      required List<String> scannedMoves,
+    }) {
   if (detailed.length < 2) return detailed;
   int scoreOf(CardCandidate c) {
     var s = 0;
@@ -484,9 +484,23 @@ class CardTextParser {
     s = s.replaceAll(RegExp(r'\b(\d+\s*HP|HP\s*\d*)\b', caseSensitive: false), '');
     s = s.replaceAll(RegExp(r"[^a-zA-ZÀ-ÿ0-9\s\-.'vVxXgG]"), '');
     s = s.replaceAll(RegExp(r'\s+\d+$'), '').trim(); // stray HP digits; "Porygon2" has no space so survives
+    s = repairOcrName(s);
     if (s.isEmpty) return null;
     return s;
   }
+}
+
+/// Repairs common foil/glare OCR damage in a card name so TCGdex can find it:
+/// "NAY CentiskorchWMAX" -> "Centiskorch VMAX" (junk caps prefix, V read as W, glued suffix).
+String repairOcrName(String name) {
+  var s = name;
+  // Glued suffix, with V possibly misread as W: "CentiskorchWMAX" -> "Centiskorch VMAX".
+  s = s.replaceAllMapped(RegExp(r'(?<=[a-z])[VW](MAX|STAR)\b'), (m) => ' V${m[1]}');
+  // Standalone misread: "WMAX" -> "VMAX".
+  s = s.replaceAllMapped(RegExp(r'\bW(MAX|STAR)\b'), (m) => 'V${m[1]}');
+  // Stray all-caps junk in front of the real name (needs a Capitalised word after it).
+  s = s.replaceFirst(RegExp(r'^(?:[A-Z]{2,4}\s+)+(?=[A-Z][a-z])'), '');
+  return s.replaceAll(RegExp(r'\s+'), ' ').trim();
 }
 
 /// True when some OCR token is (nearly) the longest word of [name], so a vision read
@@ -520,7 +534,7 @@ bool visionReadIsTrusted({
   required bool repeatedRead,
 }) {
   if (!vision.isValid) return false;
-  if (ocr.isValid) return namesMatch(ocr.name, vision.name);
+  if (ocr.isValid) return namesMatch(ocr.name, vision.name) || ocrMentionsName(vision.name!, lines);
   return repeatedRead || ocrMentionsName(vision.name!, lines);
 }
 

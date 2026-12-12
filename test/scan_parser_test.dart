@@ -5,6 +5,7 @@ import 'package:cardex/features/scanner/scan_parser.dart';
 void main() {
   visionGuardTests();
   narrowByDetailsTests();
+  garbledNameTests();
   group('CardTextParser Tests', () {
     test('Parses collector number 025/102 and cleans Pikachu card name', () {
       final lines = [
@@ -353,12 +354,12 @@ void visionGuardTests() {
 void narrowByDetailsTests() {
   group('narrowByDetails', () {
     CardCandidate card(String id, int hp, List<String> attacks) => CardCandidate(
-          id: id,
-          name: 'Morpeko V',
-          hp: hp,
-          attacks: attacks,
-          rawData: {'id': id},
-        );
+      id: id,
+      name: 'Morpeko V',
+      hp: hp,
+      attacks: attacks,
+      rawData: {'id': id},
+    );
 
     test('keeps the only card whose attack and HP match the scan', () {
       final a = card('swsh1-79', 180, ['Max Discharge']);
@@ -371,6 +372,27 @@ void narrowByDetailsTests() {
       final a = card('x-1', 180, ['A']);
       final b = card('x-2', 200, ['B']);
       expect(narrowByDetails([a, b], scannedHp: null, scannedMoves: ['Zzz']).length, 2);
+    });
+  });
+}
+
+
+void garbledNameTests() {
+  group('garbled OCR names', () {
+    test('repairs junk prefix, W-for-V and glued suffix', () {
+      expect(CardTextParser.cleanName('NAY CentiskorchWMAX'), 'Centiskorch VMAX');
+      expect(repairOcrName('Eternatus WMAX'), 'Eternatus VMAX');
+      expect(repairOcrName('Mewtwo VMAX'), 'Mewtwo VMAX');
+      expect(repairOcrName('M Charizard ex'), 'M Charizard ex');
+    });
+
+    test('a garbled OCR name no longer blocks a vision read that the OCR text supports', () {
+      const ocr = CardTextParserResult(name: 'NAY CentiskorchWMAX');
+      const vision = CardTextParserResult(name: 'Centiskorch VMAX');
+      expect(
+        visionReadIsTrusted(ocr: ocr, vision: vision, lines: const ['NAY CentiskorchWMAX', '320 HP'], repeatedRead: false),
+        isTrue,
+      );
     });
   });
 }

@@ -462,33 +462,33 @@ Provide your extraction ONLY as a raw, valid JSON object without any markdown wr
 
       final res = await http
           .post(
-            Uri.https('api.anthropic.com', '/v1/messages'),
-            headers: {
-              'x-api-key': _visionKey,
-              'anthropic-version': '2023-06-01',
-              'content-type': 'application/json',
-            },
-            body: jsonEncode({
-              'model': 'claude-haiku-5-5',
-              'max_tokens': 512,
-              'messages': [
+        Uri.https('api.anthropic.com', '/v1/messages'),
+        headers: {
+          'x-api-key': _visionKey,
+          'anthropic-version': '2023-06-01',
+          'content-type': 'application/json',
+        },
+        body: jsonEncode({
+          'model': 'claude-haiku-5-5',
+          'max_tokens': 512,
+          'messages': [
+            {
+              'role': 'user',
+              'content': [
                 {
-                  'role': 'user',
-                  'content': [
-                    {
-                      'type': 'image',
-                      'source': {
-                        'type': 'base64',
-                        'media_type': 'image/jpeg',
-                        'data': base64Encode(img.encodeJpg(frame, quality: 80)),
-                      },
-                    },
-                    {'type': 'text', 'text': visionPrompt},
-                  ],
+                  'type': 'image',
+                  'source': {
+                    'type': 'base64',
+                    'media_type': 'image/jpeg',
+                    'data': base64Encode(img.encodeJpg(frame, quality: 80)),
+                  },
                 },
+                {'type': 'text', 'text': visionPrompt},
               ],
-            }),
-          )
+            },
+          ],
+        }),
+      )
           .timeout(const Duration(seconds: 20));
       if (res.statusCode != 200) return null;
 
@@ -527,7 +527,7 @@ Provide your extraction ONLY as a raw, valid JSON object without any markdown wr
     final pending = _pendingKey;
     final resolved = normalizeCardName(resolvedName);
     _committedKeys
-      .addAll([?pending, ?resolved]);
+        .addAll([?pending, ?resolved]);
     _lastSeenCommitted = DateTime.now();
     _scanLockDetector.reset();
   }
@@ -542,7 +542,7 @@ Provide your extraction ONLY as a raw, valid JSON object without any markdown wr
         title: const Text('Already scanned', style: TextStyle(color: Colors.white)),
         content: Text(
           '${existing.name} (#${existing.collectorNumber}) is already in this batch '
-          '(x${existing.quantity}). Add another copy?',
+              '(x${existing.quantity}). Add another copy?',
           style: const TextStyle(color: Colors.white70),
         ),
         actions: [
@@ -709,7 +709,7 @@ Provide your extraction ONLY as a raw, valid JSON object without any markdown wr
       final r = await _tcgClient.searchCards(v);
       if (r.isNotEmpty) return _SearchHit(r, v);
     }
-    final word = query.split(RegExp(r'\s+')).first;
+    final word = (query.split(RegExp(r'\s+'))..sort((a, b) => b.length.compareTo(a.length))).first;
     if (word.length >= 5) {
       for (final frag in [word.substring(0, 4), word.substring(word.length - 4)]) {
         final r = await _tcgClient.searchCards(frag);
@@ -820,7 +820,7 @@ Provide your extraction ONLY as a raw, valid JSON object without any markdown wr
 
     _markCommitted((cardData['name'] ?? '').toString());
     final dupIndex = _batchItems.indexWhere(
-      (item) => item.cardId == cardId && item.variant == variantLabel,
+          (item) => item.cardId == cardId && item.variant == variantLabel,
     );
     if (dupIndex >= 0) {
       final addAnother = await _confirmDuplicateScan(_batchItems[dupIndex]);
