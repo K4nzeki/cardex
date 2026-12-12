@@ -123,6 +123,75 @@ void main() {
     });
   });
 
+  group('damaged VMAX with glued HP', () {
+    test('"Charizard VaX330" + separate VMAX line becomes one clean name, HP and number kept', () {
+      final r = CardTextParser.parse(['Charizard VaX330', 'VMAX', 'D SV107/122']);
+      expect(r.name, 'Charizard VMAX');
+      expect(r.hp, 330);
+      expect(r.collectorNumber, 'SV107/122');
+    });
+
+    test('Reads the card as printed on one line', () {
+      final r = CardTextParser.parse(['Charizard Vmax HP330', 'D SV107/122']);
+      expect(r.name, 'Charizard VMAX');
+      expect(r.hp, 330);
+      expect(r.collectorNumber, 'SV107/122');
+    });
+
+    test('No second VMAX when the name already has one', () {
+      expect(CardTextParser.parse(['Charizard VMAX', 'VMAX']).name, 'Charizard VMAX');
+    });
+
+    test('repairOcrName fixes VaX and glued HP, leaves real names alone', () {
+      expect(repairOcrName('Charizard VaX330'), 'Charizard VMAX');
+      expect(repairOcrName('Charizard VMAX'), 'Charizard VMAX');
+      expect(repairOcrName('Porygon2'), 'Porygon2');
+    });
+  });
+
+  group('ScanLockDetector consensus', () {
+    test('Keeps the number read in earlier frames when the newest frame lost it', () {
+      final detector = ScanLockDetector();
+      detector.processFrame(const CardTextParserResult(name: 'Ditto VMAX', collectorNumber: 'SV087/122', hp: 310));
+      detector.processFrame(const CardTextParserResult(name: 'Ditto VMAX', collectorNumber: 'SV087', hp: 310));
+      detector.processFrame(const CardTextParserResult(name: 'Ditto VMAX'));
+
+      final c = detector.consensus!;
+      expect(c.name, 'Ditto VMAX');
+      expect(c.collectorNumber, 'SV087/122');
+      expect(c.hp, 310);
+    });
+
+    test('A single misread number loses the vote', () {
+      final detector = ScanLockDetector();
+      detector.processFrame(const CardTextParserResult(name: 'Pikachu', collectorNumber: 'SV067'));
+      detector.processFrame(const CardTextParserResult(name: 'Pikachu', collectorNumber: 'SV087'));
+      detector.processFrame(const CardTextParserResult(name: 'Pikachu', collectorNumber: 'SV087'));
+
+      expect(detector.consensus!.collectorNumber, 'SV087');
+    });
+
+    test('Keeps only attacks read in at least two frames', () {
+      final detector = ScanLockDetector();
+      detector.processFrame(const CardTextParserResult(name: 'Pikachu', attacks: ['Thunder Shock', 'Xqz Junk']));
+      detector.processFrame(const CardTextParserResult(name: 'Pikachu', attacks: ['Thunder Shock']));
+      detector.processFrame(const CardTextParserResult(name: 'Pikachu', attacks: ['Thunder Shock', 'Tackle']));
+
+      expect(detector.consensus!.attacks, ['Thunder Shock']);
+    });
+
+    test('Ignores frames of a different card and has no consensus without a valid frame', () {
+      final detector = ScanLockDetector();
+      expect(detector.consensus, isNull);
+      detector.processFrame(const CardTextParserResult(name: 'Mew', collectorNumber: 'GG04/GG70'));
+      detector.processFrame(const CardTextParserResult(name: 'Ditto', collectorNumber: '025/102'));
+
+      expect(detector.consensus!.collectorNumber, '025/102');
+      detector.processFrame(const CardTextParserResult(name: null));
+      expect(detector.consensus, isNull);
+    });
+  });
+
   group('ImageSharpnessEvaluator & BoundingBoxOverlapHelper Tests', () {
     test('Computes IoU correctly for overlapping boxes', () {
       final boxA = [0.0, 0.0, 100.0, 100.0];
@@ -358,12 +427,12 @@ void visionGuardTests() {
 void narrowByDetailsTests() {
   group('narrowByDetails', () {
     CardCandidate card(String id, int hp, List<String> attacks) => CardCandidate(
-          id: id,
-          name: 'Morpeko V',
-          hp: hp,
-          attacks: attacks,
-          rawData: {'id': id},
-        );
+      id: id,
+      name: 'Morpeko V',
+      hp: hp,
+      attacks: attacks,
+      rawData: {'id': id},
+    );
 
     test('keeps the only card whose attack and HP match the scan', () {
       final a = card('swsh1-79', 180, ['Max Discharge']);

@@ -225,10 +225,10 @@ CardCandidate? findBestCardMatch(
 /// candidates that agree best with the attack/ability names and HP read from the card.
 /// Returns [detailed] unchanged when nothing agrees, so the caller can still ask the user.
 List<CardCandidate> narrowByDetails(
-  List<CardCandidate> detailed, {
-  int? scannedHp,
-  required List<String> scannedMoves,
-}) {
+    List<CardCandidate> detailed, {
+      int? scannedHp,
+      required List<String> scannedMoves,
+    }) {
   if (detailed.length < 2) return detailed;
   int scoreOf(CardCandidate c) {
     var s = 0;
@@ -496,6 +496,12 @@ class CardTextParser {
         continue;
       }
 
+      // HP read without its "HP" label, glued to the name ("VaX330"): keep it when it looks like an HP value.
+      if (hp == null) {
+        final glued = int.tryParse(RegExp(r'(?<=[A-Za-z])(\d{2,3})$').firstMatch(line)?.group(1) ?? '');
+        if (glued != null && glued >= 30 && glued <= 340 && glued % 10 == 0) hp = glued;
+      }
+
       final cleaned = cleanName(line);
       if (cleaned != null && cleaned.length >= 2) {
         if (!RegExp(r'^\d+$').hasMatch(cleaned)) {
@@ -503,7 +509,7 @@ class CardTextParser {
             name = cleaned;
           } else if (isRegionalPrefixOnly(name)) {
             name = '$name $cleaned';
-          } else if (isSuffixOnly(cleaned)) {
+          } else if (isSuffixOnly(cleaned) && !_endsWithSuffix(name, cleaned)) {
             name = '$name $cleaned';
           }
         }
@@ -518,6 +524,10 @@ class CardTextParser {
       rawLines: lines,
     );
   }
+
+  /// True when the name already ends with [suffix] (a repaired "VMAX" must not get a second one).
+  static bool _endsWithSuffix(String name, String suffix) =>
+      name.split(' ').last.toUpperCase().replaceAll('-', '') == suffix.toUpperCase().replaceAll('-', '');
 
   static String? cleanName(String text) {
     var s = text;
@@ -537,6 +547,10 @@ class CardTextParser {
 /// Also fixes VSTAR, V-UNION, GX, ex, BREAK and MEGA: glued, split ("V MAX"), or wrong-cased.
 String repairOcrName(String name) {
   var s = name;
+  // HP digits glued to the last word ("VaX330"); one digit stays for names like "Porygon2".
+  s = s.replaceFirst(RegExp(r'(?<=[A-Za-z])\d{2,3}$'), '');
+  // Damaged VMAX token: "Charizard VaX" -> "Charizard VMAX" (V, one or two junk letters, X).
+  s = s.replaceFirst(RegExp(r'(?<=\s)V[A-Za-z]{1,2}X$'), 'VMAX');
   // Glued suffix, V possibly misread as W, any case: "CentiskorchWMAX", "Mewtwovmax" -> "... VMAX".
   s = s.replaceAllMapped(RegExp(r'(?<=[a-z])[VvWw]\s?(MAX|max|Max|STAR|star|Star)\b'), (m) => ' V${m[1]!.toUpperCase()}');
   // Standalone or split: "WMAX", "V MAX", "Vmax", "V STAR" -> "VMAX" / "VSTAR".
@@ -600,15 +614,75 @@ bool visionReadIsTrusted({
 }
 
 class ScanLockDetector {
-  final List<String?> _recentKeys = [];
+  final List<CardTextParserResult?> _recent = []; // null = frame without a valid name
 
   bool processFrame(CardTextParserResult result) {
-    final key = result.isValid ? normalizeCardName(result.name) : null;
-    _recentKeys.add(key);
-    if (_recentKeys.length > 5) _recentKeys.removeAt(0);
+    _recent.add(result.isValid ? result : null);
+    if (_recent.length > 5) _recent.removeAt(0);
 
-    return key != null && _recentKeys.where((recentKey) => recentKey == key).length >= 3;
+    final key = result.isValid ? normalizeCardName(result.name) : null;
+    return key != null && _sameCard(key).length >= 3;
   }
 
-  void reset() => _recentKeys.clear();
+  /// Fields voted across the recent frames that show the newest frame's card, so one frame
+  /// with a missing or misread number, HP or attack no longer decides the scan.
+  CardTextParserResult? get consensus {
+    final latest = _recent.isEmpty ? null : _recent.last;
+    final key = latest == null ? null : normalizeCardName(latest.name);
+    if (latest == null || key == null) return null;
+    final frames = _sameCard(key);
+
+    // Number: vote on the normalized number, then keep the longest read of it (it may carry "/122").
+    final numKey = _mode(frames.map((r) => normalizeCardNumber(r.collectorNumber)));
+    String? number;
+    for (final r in frames) {
+      final raw = r.collectorNumber;
+      if (numKey == null || raw == null || normalizeCardNumber(raw) != numKey) continue;
+      if (number == null || raw.length >= number.length) number = raw;
+    }
+
+    // Attacks: only names read in at least two frames; the newest frame's list if none qualify.
+    final counts = <String, int>{};
+    final shown = <String, String>{};
+    for (final r in frames) {
+      for (final a in r.attacks) {
+        final k = normalizeCardName(a);
+        if (k == null) continue;
+        counts[k] = (counts[k] ?? 0) + 1;
+        shown.putIfAbsent(k, () => a);
+      }
+    }
+    final agreed = [for (final e in counts.entries) if (e.value >= 2) shown[e.key]!];
+
+    return CardTextParserResult(
+      name: _mode(frames.map((r) => r.name)),
+      collectorNumber: number,
+      hp: _mode(frames.map((r) => r.hp)),
+      attacks: agreed.isEmpty ? latest.attacks : agreed,
+      rawLines: latest.rawLines,
+    );
+  }
+
+  List<CardTextParserResult> _sameCard(String key) => [
+    for (final r in _recent)
+      if (r != null && normalizeCardName(r.name) == key) r,
+  ];
+
+  /// Most frequent non-null value; the newest wins a tie.
+  static T? _mode<T>(Iterable<T?> values) {
+    final counts = <T, int>{};
+    T? best;
+    var bestCount = 0;
+    for (final v in values) {
+      if (v == null) continue;
+      final n = counts[v] = (counts[v] ?? 0) + 1;
+      if (n >= bestCount) {
+        best = v;
+        bestCount = n;
+      }
+    }
+    return best;
+  }
+
+  void reset() => _recent.clear();
 }

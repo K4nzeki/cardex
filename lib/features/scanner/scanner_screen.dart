@@ -482,10 +482,12 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
       }
 
       if (isStableScan && finalParsed.isValid && finalParsed.name != null) {
-        final cardName = finalParsed.name!;
-        final collectorNum = CardTextParser.sanitizeCollectorNumber(finalParsed.collectorNumber);
-        final hp = finalParsed.hp;
-        final attacks = finalParsed.attacks;
+        // Vision reads are single-frame; OCR reads use the fields voted over the recent frames.
+        final voted = fromVision ? finalParsed : (_scanLockDetector.consensus ?? finalParsed);
+        final cardName = voted.name!;
+        final collectorNum = CardTextParser.sanitizeCollectorNumber(voted.collectorNumber);
+        final hp = voted.hp;
+        final attacks = voted.attacks;
         final cardUid = ScanResult.generateUid(cardName, collectorNum, hp, attacks);
 
         final scanResult = ScanResult(
@@ -598,13 +600,13 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
 
       final res = await http
           .post(
-            Uri.parse(_visionUrl),
-            headers: {
-              'x-app-token': _visionToken,
-              'content-type': 'application/json',
-            },
-            body: jsonEncode({'image': base64Encode(img.encodeJpg(frame, quality: 75))}),
-          )
+        Uri.parse(_visionUrl),
+        headers: {
+          'x-app-token': _visionToken,
+          'content-type': 'application/json',
+        },
+        body: jsonEncode({'image': base64Encode(img.encodeJpg(frame, quality: 75))}),
+      )
           .timeout(const Duration(seconds: 20));
       if (res.statusCode != 200) return null;
 
@@ -643,7 +645,7 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
     final pending = _pendingKey;
     final resolved = normalizeCardName(resolvedName);
     _committedKeys
-      .addAll([?pending, ?resolved]);
+        .addAll([?pending, ?resolved]);
     _lastSeenCommitted = DateTime.now();
     _scanLockDetector.reset();
   }
@@ -658,7 +660,7 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
         title: const Text('Already scanned', style: TextStyle(color: Colors.white)),
         content: Text(
           '${existing.name} (#${existing.collectorNumber}) is already in this batch '
-          '(x${existing.quantity}). Add another copy?',
+              '(x${existing.quantity}). Add another copy?',
           style: const TextStyle(color: Colors.white70),
         ),
         actions: [
@@ -936,7 +938,7 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
 
     _markCommitted((cardData['name'] ?? '').toString());
     final dupIndex = _batchItems.indexWhere(
-      (item) => item.cardId == cardId && item.variant == variantLabel,
+          (item) => item.cardId == cardId && item.variant == variantLabel,
     );
     if (dupIndex >= 0) {
       final addAnother = await _confirmDuplicateScan(_batchItems[dupIndex]);
