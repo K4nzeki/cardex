@@ -11,8 +11,10 @@ import 'package:image/image.dart' as img;
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 import '../../data/api/tcgdex_client.dart';
+import '../../data/db/card_catalog_matcher.dart';
 import '../../data/db/database_helper.dart';
 import '../../models/card_item.model.dart';
+import 'card_recognition.dart';
 import 'frame_converter.dart';
 import 'ocr/ocr_codec.dart';
 import 'ocr/title_reader.dart';
@@ -48,6 +50,7 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
 
   final TextRecognizer _textRecognizer = TextRecognizer(script: TextRecognitionScript.latin);
   final TCGdexClient _tcgClient = TCGdexClient();
+  final CardCatalogMatcher _catalogMatcher = const CardCatalogMatcher();
   // Neural second opinion for damaged titles (PaddleOCR + TrOCR). Null when disabled via --dart-define=NEURAL_OCR=false.
   final TitleReader? _titleReader = TitleReader.enabled ? TitleReader() : null;
   final ScanLockDetector _scanLockDetector = ScanLockDetector();
@@ -66,6 +69,11 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
 
   // In-memory lookup cache
   final Map<String, dynamic> _lookupCache = {};
+  String? _lastCatalogQueryKey;
+  DateTime _lastCatalogVisualAt = DateTime.fromMillisecondsSinceEpoch(0);
+  CardFingerprint? _lastCatalogFingerprint;
+  List<CardCatalogMatch> _liveCatalogMatches = const [];
+  bool _catalogErrorLogged = false;
 
   // Live "what the scanner sees" chip; ValueNotifier avoids full-screen rebuilds.
   final ValueNotifier<String?> _hint = ValueNotifier(null);
@@ -416,16 +424,16 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
             parsed = CardTextParserResult(
               name: better,
               collectorNumber: parsed.collectorNumber,
-              hp: parsed.hp,
-              attacks: parsed.attacks,
               rawLines: parsed.rawLines,
             );
           }
         }
       }
-      _hint.value = parsed.isValid
-          ? '${parsed.name}${parsed.collectorNumber != null ? ' · ${parsed.collectorNumber}' : ''}'
-          : null;
+      final previousCatalogFrameAt = _lastCatalogVisualAt;
+      final catalogMatches = await _updateLocalCatalog(image, parsed, now);
+      final catalogFrameUpdated =
+          _lastCatalogVisualAt != previousCatalogFrameAt;
+      _hint.value = _scanHint(parsed, catalogMatches);
       stopwatchOcr.stop();
       final ocrMs = stopwatchOcr.elapsedMilliseconds;
 
@@ -437,9 +445,19 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
       int visionMs = 0;
       CardTextParserResult finalParsed = parsed;
       var fromVision = false;
+      final localVisualMatch = _confidentVisualMatch(catalogMatches);
+      if (!finalParsed.isValid && localVisualMatch != null) {
+        finalParsed = CardTextParserResult(
+          name: localVisualMatch.name,
+          collectorNumber: localVisualMatch.localId,
+          rawLines: parsed.rawLines,
+        );
+      }
 
-      // Only spend an API call when something card-like is in view (>= 3 OCR lines).
-      if ((!finalParsed.isValid || finalParsed.collectorNumber == null) && lines.length >= 3) {
+      // Only spend an API call when local text and artwork matching cannot identify the card.
+      if ((!finalParsed.isValid || finalParsed.collectorNumber == null) &&
+          lines.length >= 3 &&
+          localVisualMatch == null) {
         final stopwatchVision = Stopwatch()..start();
         final vision = await _callVisionApiFallback(image);
         stopwatchVision.stop();
@@ -466,8 +484,11 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
         return;
       }
 
-      // A vision hit is already a confident single-frame read; skip the 3-of-5 lock.
-      final isStableScan = fromVision || _scanLockDetector.processFrame(finalParsed);
+      // Don't count cached fingerprints as new frames in the 3-of-5 stability window.
+      final isStableScan =
+          fromVision ||
+          ((parsed.isValid || catalogFrameUpdated) &&
+              _scanLockDetector.processFrame(finalParsed));
 
       stopwatchTotal.stop();
       if (mounted) {
@@ -486,23 +507,24 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
         final voted = fromVision ? finalParsed : (_scanLockDetector.consensus ?? finalParsed);
         final cardName = voted.name!;
         final collectorNum = CardTextParser.sanitizeCollectorNumber(voted.collectorNumber);
-        final hp = voted.hp;
-        final attacks = voted.attacks;
-        final cardUid = ScanResult.generateUid(cardName, collectorNum, hp, attacks);
+        final cardUid = ScanResult.generateUid(cardName, collectorNum, null, const []);
 
         final scanResult = ScanResult(
           cardUid: cardUid,
           name: cardName,
           collectorNumber: collectorNum,
           cardTreatment: 'standard',
-          hp: hp,
-          attacks: attacks,
           autoCommit: cardName.isNotEmpty,
           confidence: collectorNum != null ? 0.96 : 0.82,
         );
 
         _pendingKey = normalizeCardName(cardName);
-        await onCardScanned(scanResult);
+        _hint.value =
+            'Locked: $cardName${collectorNum == null ? '' : ' · $collectorNum'}';
+        await onCardScanned(
+          scanResult,
+          visualFingerprint: _lastCatalogFingerprint,
+        );
         // Lookup, download or the duplicate dialog may have taken a while with the card still in view.
         _lastSeenCommitted = DateTime.now();
       }
@@ -512,6 +534,82 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
     } finally {
       _isBusy = false;
     }
+  }
+
+  Future<List<CardCatalogMatch>> _updateLocalCatalog(
+    CameraImage image,
+    CardTextParserResult parsed,
+    DateTime now,
+  ) async {
+    final number = CardTextParser.sanitizeCollectorNumber(
+      parsed.collectorNumber,
+    );
+    final queryKey =
+        '${normalizeCardName(parsed.name) ?? ''}|${normalizeCardNumber(number) ?? ''}';
+    final refresh =
+        queryKey != _lastCatalogQueryKey ||
+        now.difference(_lastCatalogVisualAt).inMilliseconds >= 350;
+    if (!refresh) return _liveCatalogMatches;
+    _lastCatalogQueryKey = queryKey;
+    _lastCatalogVisualAt = now;
+
+    try {
+      _lastCatalogFingerprint = await fingerprintCameraFrame({
+        'width': image.width,
+        'height': image.height,
+        'rotation': _controller?.description.sensorOrientation ?? 0,
+        'format': Platform.isAndroid ? 'nv21' : 'bgra',
+        'planes': [
+          for (final plane in image.planes)
+            <String, Object?>{
+              'bytes': plane.bytes,
+              'bytesPerRow': plane.bytesPerRow,
+            },
+        ],
+      });
+      _liveCatalogMatches = await _catalogMatcher.search(
+        name: parsed.isValid ? parsed.name : null,
+        localId: number,
+        visual: _lastCatalogFingerprint,
+      );
+    } catch (error) {
+      if (!_catalogErrorLogged) {
+        debugPrint('Local card catalog unavailable: $error');
+        _catalogErrorLogged = true;
+      }
+      _liveCatalogMatches = const [];
+      _lastCatalogFingerprint = null;
+    }
+    return _liveCatalogMatches;
+  }
+
+  String? _scanHint(
+    CardTextParserResult parsed,
+    List<CardCatalogMatch> matches,
+  ) {
+    final detected = parsed.isValid
+        ? '${parsed.name}${parsed.collectorNumber == null ? '' : ' · ${parsed.collectorNumber}'}'
+        : null;
+    if (matches.isEmpty) return detected;
+    final candidates = matches
+        .take(3)
+        .map(
+          (match) =>
+              '${match.name} · ${match.setName} · ${(match.confidence * 100).round()}%'
+        )
+        .join('  |  ');
+    final remaining = matches.length > 3 ? '  +${matches.length - 3}' : '';
+    if (detected == null) return 'Visual: $candidates$remaining';
+    return '$detected\n$candidates$remaining';
+  }
+
+  CardCatalogMatch? _confidentVisualMatch(List<CardCatalogMatch> matches) {
+    if (matches.isEmpty || matches.first.visualSimilarity < 0.72) return null;
+    if (matches.length > 1 &&
+        matches.first.visualSimilarity - matches[1].visualSimilarity < 0.07) {
+      return null;
+    }
+    return matches.first;
   }
 
   /// Bounding box (upright image coordinates) of the line(s) ML Kit read the card name from.
@@ -626,8 +724,6 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
       return CardTextParserResult(
         name: name,
         collectorNumber: CardTextParser.sanitizeCollectorNumber(number),
-        hp: int.tryParse('${m['hp']}'),
-        attacks: [for (final a in (m['attacks'] as List? ?? const [])) a.toString()],
       );
     } catch (e) {
       debugPrint('Vision fallback error: $e');
@@ -672,7 +768,10 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
     return add ?? false;
   }
 
-  Future<void> onCardScanned(ScanResult result) async {
+  Future<void> onCardScanned(
+    ScanResult result, {
+    CardFingerprint? visualFingerprint
+  }) async {
     final now = DateTime.now();
 
     // 1. Frame-hold cooldown: ignore camera holding still on the same card for 2.5s
@@ -703,6 +802,7 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
       hp: result.hp,
       attacks: result.attacks,
       isGoldOrFullArt: isGoldOrFullArt,
+      visualFingerprint: visualFingerprint,
     );
   }
 
@@ -712,6 +812,7 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
         int? hp,
         List<String>? attacks,
         bool isGoldOrFullArt = false,
+        CardFingerprint? visualFingerprint,
       }) async {
     final query = cardName.trim();
     if (query.isEmpty) return;
@@ -719,11 +820,28 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
     final normScanNum = normalizeCardNumber(collectorNo);
     final cacheKey = '${query.toLowerCase()}|${normScanNum ?? ''}|${hp ?? ''}';
 
-    var hit = _lookupCache[cacheKey] as _SearchHit?;
-    if (hit == null) {
+    List<CardCatalogMatch> catalogMatches = const [];
+    try {
+      catalogMatches = await _catalogMatcher.search(
+        name: query,
+        localId: collectorNo,
+        visual: visualFingerprint,
+      );
+    } catch (error) {
+      if (!_catalogErrorLogged) {
+        debugPrint('Local card catalog lookup failed: $error');
+        _catalogErrorLogged = true;
+      }
+    }
+
+    var hit = catalogMatches.isEmpty
+        ? _lookupCache[cacheKey] as _SearchHit?
+        : null;
+    if (hit == null && catalogMatches.isEmpty) {
       hit = await _searchWithFallbacks(query, normScanNum);
       if (hit.results.isNotEmpty) _lookupCache[cacheKey] = hit;
     }
+    hit ??= _SearchHit([for (final match in catalogMatches) match.card], query);
     final results = hit.results;
     final matchName = hit.name;
 
@@ -754,7 +872,29 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
     }
 
     // 2. Only accept a candidate supported by the scanned card details.
-    CardCandidate? chosen = findBestCardMatch(
+    CardCandidate? chosen;
+    if (catalogMatches.isNotEmpty) {
+      final best = catalogMatches.first;
+      final next = catalogMatches.length > 1 ? catalogMatches[1] : null;
+      final numberMatches =
+          normScanNum != null &&
+          normalizeCardNumber(best.localId) != null &&
+          cardNumbersMatch(normalizeCardNumber(best.localId)!, normScanNum);
+      final textIsUnique =
+          best.confidence >= 0.8 &&
+          namesMatch(best.name, query) &&
+          numberMatches &&
+          (next == null || best.confidence - next.confidence >= 0.08);
+      final visualIsUnique =
+          visualFingerprint != null &&
+          best.visualSimilarity >= 0.72 &&
+          (next == null ||
+              best.visualSimilarity - next.visualSimilarity >= 0.07);
+      if (textIsUnique || visualIsUnique) {
+        chosen = CardCandidate.fromMap(best.card);
+      }
+    }
+    chosen ??= findBestCardMatch(
       candidates,
       scannedName: matchName,
       scannedNumber: collectorNo,
@@ -946,7 +1086,9 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
       if (!addAnother) return;
     }
 
-    final cardDetail = await _tcgClient.getCardDetail(cardId) ?? cardData;
+    final cardDetail = cardData['catalogLocal'] == true
+        ? cardData
+        : await _tcgClient.getCardDetail(cardId) ?? cardData;
 
     final rawImageUrl = cardDetail['image'] ?? cardData['image'];
     final remoteUrl = _resolveRemoteImageUrl(rawImageUrl);
@@ -998,6 +1140,7 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
           priceUsd: price,
           quantity: 1,
           scannedAt: DateTime.now().millisecondsSinceEpoch,
+          expansionId: (cardDetail['set']?['id'] ?? '').toString(),
         );
         _batchItems.insert(0, cardToSave);
       }
@@ -1455,10 +1598,28 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
                 builder: (_, v, unused) => v == null
                     ? const SizedBox.shrink()
                     : Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                  decoration: BoxDecoration(color: Colors.black87, borderRadius: BorderRadius.circular(14)),
-                  child: Text(v, style: const TextStyle(color: Colors.white, fontSize: 12)),
-                ),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 6,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.black87,
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 340),
+                          child: Text(
+                            v,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ),
+                      ),
               ),
             ),
           ),

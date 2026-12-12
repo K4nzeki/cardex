@@ -357,15 +357,11 @@ class ScanResult {
 class CardTextParserResult {
   final String? name;
   final String? collectorNumber;
-  final int? hp;
-  final List<String> attacks;
   final List<String> rawLines;
 
   const CardTextParserResult({
     this.name,
     this.collectorNumber,
-    this.hp,
-    this.attacks = const [],
     this.rawLines = const [],
   });
 
@@ -460,20 +456,10 @@ class CardTextParser {
   static CardTextParserResult parse(List<String> lines) {
     String? collectorNumber;
     String? name;
-    int? hp;
-    final List<String> attacks = [];
 
     for (final rawLine in lines) {
       final line = rawLine.trim();
       if (line.isEmpty) continue;
-
-      if (hp == null && hpRegex.hasMatch(line)) {
-        final match = hpRegex.firstMatch(line);
-        if (match != null) {
-          final hpStr = match.group(1) ?? match.group(2);
-          hp = int.tryParse(hpStr ?? '');
-        }
-      }
 
       if (collectorNumber == null && _isCollectorCandidate(line)) {
         final sanitizedNum = sanitizeCollectorNumber(line);
@@ -486,20 +472,6 @@ class CardTextParser {
       final lower = line.toLowerCase().replaceAll('é', 'e');
       if (noiseKeywords.any((kw) => lower.contains(kw))) {
         continue;
-      }
-
-      if (!hpRegex.hasMatch(line) && RegExp(r'\s+\d+$').hasMatch(line)) {
-        final attackName = line.replaceAll(RegExp(r'\s+\d+$'), '').trim();
-        if (attackName.length >= 3) {
-          attacks.add(attackName);
-        }
-        continue;
-      }
-
-      // HP read without its "HP" label, glued to the name ("VaX330"): keep it when it looks like an HP value.
-      if (hp == null) {
-        final glued = int.tryParse(RegExp(r'(?<=[A-Za-z])(\d{2,3})$').firstMatch(line)?.group(1) ?? '');
-        if (glued != null && glued >= 30 && glued <= 340 && glued % 10 == 0) hp = glued;
       }
 
       final cleaned = cleanName(line);
@@ -519,8 +491,6 @@ class CardTextParser {
     return CardTextParserResult(
       name: name,
       collectorNumber: collectorNumber,
-      hp: hp,
-      attacks: attacks,
       rawLines: lines,
     );
   }
@@ -531,7 +501,7 @@ class CardTextParser {
 
   static String? cleanName(String text) {
     var s = text;
-    s = s.replaceAll(RegExp(r'\b(Basic|Stage\s*1|Stage\s*2|RESTORED)\b', caseSensitive: false), '');
+    s = s.replaceAll(RegExp(r'\b(Basic|Stage\s*[0-9A-Za-z]*|RESTORED)\b', caseSensitive: false), '');
     s = s.replaceAll(RegExp(r'\b(\d+\s*HP|HP\s*\d*)\b', caseSensitive: false), '');
     s = s.replaceAll(RegExp(r"[^a-zA-ZÀ-ÿ0-9\s\-.'vVxXgG]"), '');
     s = s.replaceAll(RegExp(r'\s+\d+$'), '').trim(); // stray HP digits; "Porygon2" has no space so survives
@@ -641,24 +611,9 @@ class ScanLockDetector {
       if (number == null || raw.length >= number.length) number = raw;
     }
 
-    // Attacks: only names read in at least two frames; the newest frame's list if none qualify.
-    final counts = <String, int>{};
-    final shown = <String, String>{};
-    for (final r in frames) {
-      for (final a in r.attacks) {
-        final k = normalizeCardName(a);
-        if (k == null) continue;
-        counts[k] = (counts[k] ?? 0) + 1;
-        shown.putIfAbsent(k, () => a);
-      }
-    }
-    final agreed = [for (final e in counts.entries) if (e.value >= 2) shown[e.key]!];
-
     return CardTextParserResult(
       name: _mode(frames.map((r) => r.name)),
       collectorNumber: number,
-      hp: _mode(frames.map((r) => r.hp)),
-      attacks: agreed.isEmpty ? latest.attacks : agreed,
       rawLines: latest.rawLines,
     );
   }

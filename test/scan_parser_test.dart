@@ -69,6 +69,13 @@ void main() {
       expect(CardTextParser.cleanName('Basic Mewtwo VMAX 240 HP'), 'Mewtwo VMAX');
       expect(CardTextParser.cleanName('Stage 2 Gengar 130HP'), 'Gengar');
     });
+
+    test('Strictly excludes STAGE + number/letter', () {
+      expect(CardTextParser.cleanName('STAGE 1 Charizard'), 'Charizard');
+      expect(CardTextParser.cleanName('STAGE1 Charizard'), 'Charizard');
+      expect(CardTextParser.cleanName('STAGE A Charizard'), 'Charizard');
+      expect(CardTextParser.cleanName('STAGE 2 Pidgeot'), 'Pidgeot');
+    });
   });
 
   test('Collector number survives symbol noise before it', () {
@@ -127,14 +134,12 @@ void main() {
     test('"Charizard VaX330" + separate VMAX line becomes one clean name, HP and number kept', () {
       final r = CardTextParser.parse(['Charizard VaX330', 'VMAX', 'D SV107/122']);
       expect(r.name, 'Charizard VMAX');
-      expect(r.hp, 330);
       expect(r.collectorNumber, 'SV107/122');
     });
 
     test('Reads the card as printed on one line', () {
       final r = CardTextParser.parse(['Charizard Vmax HP330', 'D SV107/122']);
       expect(r.name, 'Charizard VMAX');
-      expect(r.hp, 330);
       expect(r.collectorNumber, 'SV107/122');
     });
 
@@ -152,14 +157,13 @@ void main() {
   group('ScanLockDetector consensus', () {
     test('Keeps the number read in earlier frames when the newest frame lost it', () {
       final detector = ScanLockDetector();
-      detector.processFrame(const CardTextParserResult(name: 'Ditto VMAX', collectorNumber: 'SV087/122', hp: 310));
-      detector.processFrame(const CardTextParserResult(name: 'Ditto VMAX', collectorNumber: 'SV087', hp: 310));
+      detector.processFrame(const CardTextParserResult(name: 'Ditto VMAX', collectorNumber: 'SV087/122'));
+      detector.processFrame(const CardTextParserResult(name: 'Ditto VMAX', collectorNumber: 'SV087'));
       detector.processFrame(const CardTextParserResult(name: 'Ditto VMAX'));
 
       final c = detector.consensus!;
       expect(c.name, 'Ditto VMAX');
       expect(c.collectorNumber, 'SV087/122');
-      expect(c.hp, 310);
     });
 
     test('A single misread number loses the vote', () {
@@ -169,15 +173,6 @@ void main() {
       detector.processFrame(const CardTextParserResult(name: 'Pikachu', collectorNumber: 'SV087'));
 
       expect(detector.consensus!.collectorNumber, 'SV087');
-    });
-
-    test('Keeps only attacks read in at least two frames', () {
-      final detector = ScanLockDetector();
-      detector.processFrame(const CardTextParserResult(name: 'Pikachu', attacks: ['Thunder Shock', 'Xqz Junk']));
-      detector.processFrame(const CardTextParserResult(name: 'Pikachu', attacks: ['Thunder Shock']));
-      detector.processFrame(const CardTextParserResult(name: 'Pikachu', attacks: ['Thunder Shock', 'Tackle']));
-
-      expect(detector.consensus!.attacks, ['Thunder Shock']);
     });
 
     test('Ignores frames of a different card and has no consensus without a valid frame', () {
@@ -533,7 +528,6 @@ void foilGlareTests() {
     test('attack lines are not mistaken for collector numbers', () {
       final r = CardTextParser.parse(['Pikachu V', 'Gnaw 10', 'Spark 30', 'SWSH123']);
       expect(r.collectorNumber, 'SWSH123');
-      expect(r.attacks, ['Gnaw', 'Spark']);
     });
 
     test('normalizeCardNumber keeps prefixes and ignores spaces', () {

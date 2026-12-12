@@ -1,3 +1,5 @@
+enum CardCategory { pokemon, trainer, energy }
+
 class CardItem {
   final int? id;
   final String cardId;
@@ -10,6 +12,12 @@ class CardItem {
   final double? priceUsd;
   final int quantity;
   final int scannedAt;
+  final int? hp;
+  final CardCategory category;
+  final List<String> subTypes;
+  final String? rarity;
+  final String expansionId;
+  final String? illustrator;
 
   CardItem({
     this.id,
@@ -23,6 +31,12 @@ class CardItem {
     this.priceUsd,
     this.quantity = 1,
     required this.scannedAt,
+    this.hp,
+    this.category = CardCategory.pokemon,
+    this.subTypes = const [],
+    this.rarity,
+    required this.expansionId,
+    this.illustrator,
   });
 
   Map<String, dynamic> toMap() {
@@ -38,6 +52,12 @@ class CardItem {
       'price_usd': priceUsd,
       'quantity': quantity,
       'scanned_at': scannedAt,
+      'hp': hp,
+      'category': category.name,
+      'sub_types': subTypes.join(','),
+      'rarity': rarity,
+      'expansion_id': expansionId,
+      'illustrator': illustrator,
     };
   }
 
@@ -54,6 +74,15 @@ class CardItem {
       priceUsd: map['price_usd'] as double?,
       quantity: map['quantity'] as int? ?? 1,
       scannedAt: map['scanned_at'] as int,
+      hp: map['hp'] as int?,
+      category: CardCategory.values.firstWhere(
+        (e) => e.name == (map['category'] as String? ?? 'pokemon'),
+        orElse: () => CardCategory.pokemon,
+      ),
+      subTypes: (map['sub_types'] as String?)?.split(',').where((s) => s.isNotEmpty).toList() ?? [],
+      rarity: map['rarity'] as String?,
+      expansionId: map['expansion_id'] as String? ?? '',
+      illustrator: map['illustrator'] as String?,
     );
   }
 
@@ -69,6 +98,12 @@ class CardItem {
     double? priceUsd,
     int? quantity,
     int? scannedAt,
+    int? hp,
+    CardCategory? category,
+    List<String>? subTypes,
+    String? rarity,
+    String? expansionId,
+    String? illustrator,
   }) {
     return CardItem(
       id: id ?? this.id,
@@ -82,6 +117,12 @@ class CardItem {
       priceUsd: priceUsd ?? this.priceUsd,
       quantity: quantity ?? this.quantity,
       scannedAt: scannedAt ?? this.scannedAt,
+      hp: hp ?? this.hp,
+      category: category ?? this.category,
+      subTypes: subTypes ?? this.subTypes,
+      rarity: rarity ?? this.rarity,
+      expansionId: expansionId ?? this.expansionId,
+      illustrator: illustrator ?? this.illustrator,
     );
   }
 }

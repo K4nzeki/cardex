@@ -218,6 +218,7 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
                           priceUsd: price,
                           quantity: qty > 0 ? qty : 1,
                           scannedAt: DateTime.now().millisecondsSinceEpoch,
+                          expansionId: '',
                         );
 
                         await DatabaseHelper.instance.insertOrUpdateCard(cardItem);

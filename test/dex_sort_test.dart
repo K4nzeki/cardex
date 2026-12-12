@@ -12,6 +12,7 @@ void main() {
         localImagePath: 'c1.webp',
         priceUsd: 10.0,
         scannedAt: 100,
+        expansionId: 'base1',
       ),
       CardItem(
         cardId: '25',
@@ -21,6 +22,7 @@ void main() {
         localImagePath: 'c2.webp',
         priceUsd: 50.0,
         scannedAt: 200,
+        expansionId: 'base1',
       ),
       CardItem(
         cardId: '99',
@@ -30,6 +32,7 @@ void main() {
         localImagePath: 'c3.webp',
         priceUsd: 5.0,
         scannedAt: 300,
+        expansionId: 'base1',
       ),
     ];
 

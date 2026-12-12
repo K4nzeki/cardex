@@ -22,7 +22,7 @@ class DatabaseHelper {
 
     final db = await openDatabase(
       path,
-      version: 3,
+      version: 4,
       onCreate: _createDB,
       onUpgrade: _onUpgrade,
     );
@@ -46,6 +46,12 @@ class DatabaseHelper {
         price_usd REAL,
         quantity INTEGER DEFAULT 1,
         scanned_at INTEGER NOT NULL,
+        hp INTEGER,
+        category TEXT NOT NULL DEFAULT 'pokemon',
+        sub_types TEXT,
+        rarity TEXT,
+        expansion_id TEXT,
+        illustrator TEXT,
         UNIQUE(card_id, variant)
       )
     ''');
@@ -68,7 +74,13 @@ class DatabaseHelper {
     await db.execute('CREATE INDEX idx_price_usd ON cards(price_usd);');
     await db.execute('CREATE INDEX idx_dex_id ON cards(dex_id);');
     await db.execute('CREATE INDEX idx_wishlist_added ON wishlist(added_at);');
+    await db.execute('CREATE INDEX idx_category ON cards(category);');
+    await db.execute('CREATE INDEX idx_rarity ON cards(rarity);');
+    await db.execute('CREATE INDEX idx_expansion_id ON cards(expansion_id);');
+    await db.execute('CREATE INDEX idx_illustrator ON cards(illustrator);');
+    await db.execute('CREATE INDEX idx_hp ON cards(hp);');
   }
+
 
   Future<void> seedDemoCardsIfEmptyWithDb(Database db) async {
     try {
@@ -221,6 +233,21 @@ class DatabaseHelper {
         )
       ''');
       await db.execute('CREATE INDEX IF NOT EXISTS idx_wishlist_added ON wishlist(added_at);');
+    }
+    if (oldVersion < 4) {
+      try {
+        await db.execute('ALTER TABLE cards ADD COLUMN hp INTEGER;');
+        await db.execute("ALTER TABLE cards ADD COLUMN category TEXT NOT NULL DEFAULT 'pokemon';");
+        await db.execute('ALTER TABLE cards ADD COLUMN sub_types TEXT;');
+        await db.execute('ALTER TABLE cards ADD COLUMN rarity TEXT;');
+        await db.execute('ALTER TABLE cards ADD COLUMN expansion_id TEXT;');
+        await db.execute('ALTER TABLE cards ADD COLUMN illustrator TEXT;');
+        await db.execute('CREATE INDEX idx_category ON cards(category);');
+        await db.execute('CREATE INDEX idx_rarity ON cards(rarity);');
+        await db.execute('CREATE INDEX idx_expansion_id ON cards(expansion_id);');
+        await db.execute('CREATE INDEX idx_illustrator ON cards(illustrator);');
+        await db.execute('CREATE INDEX idx_hp ON cards(hp);');
+      } catch (_) {}
     }
   }
 

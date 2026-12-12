@@ -2,7 +2,7 @@ name: cardex
 description: "A production-quality local-first Pokémon card scanner and digital Pokédex mobile app."
 publish_to: 'none'
 
-version: 1.1.0+4
+version: 1.1.1+5
 
 environment:
   sdk: ^3.14.0
@@ -46,3 +46,4 @@ flutter:
     - assets/logo/
     - assets/models/
     - assets/models/trocr/
+    - assets/database/
