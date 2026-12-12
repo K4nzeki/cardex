@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:cardex/features/scanner/scan_parser.dart';
 
 void main() {
+  visionGuardTests();
   group('CardTextParser Tests', () {
     test('Parses collector number 025/102 and cleans Pikachu card name', () {
       final lines = [
@@ -296,6 +297,54 @@ void main() {
         findBestCardMatch(cards, scannedName: 'Charzard', scannedNumber: null, scannedHp: null, scannedAbilitiesOrAttacks: const []),
         isNull,
       );
+    });
+  });
+}
+
+void visionGuardTests() {
+  group('visionReadIsTrusted', () {
+    const ocrEternatus = CardTextParserResult(name: 'Eternatus VMAX');
+    const none = CardTextParserResult();
+
+    test('rejects a vision name that contradicts the OCR name', () {
+      const vision = CardTextParserResult(name: 'Centiskorch VMAX');
+      expect(
+        visionReadIsTrusted(ocr: ocrEternatus, vision: vision, lines: const ['Eternatus VMAX'], repeatedRead: true),
+        isFalse,
+      );
+    });
+
+    test('accepts a vision read that agrees with OCR', () {
+      const vision = CardTextParserResult(name: 'Eternatus VMAX', collectorNumber: 'SV122/SV122');
+      expect(
+        visionReadIsTrusted(ocr: ocrEternatus, vision: vision, lines: const [], repeatedRead: false),
+        isTrue,
+      );
+    });
+
+    test('with no OCR name, a lone unsupported vision read is rejected', () {
+      const vision = CardTextParserResult(name: 'Centiskorch VMAX');
+      expect(
+        visionReadIsTrusted(ocr: none, vision: vision, lines: const ['Eternatus', 'VMAX', '330 HP'], repeatedRead: false),
+        isFalse,
+      );
+    });
+
+    test('with no OCR name, OCR text mentioning the word (even with a typo) supports it', () {
+      const vision = CardTextParserResult(name: 'Centiskorch VMAX');
+      expect(
+        visionReadIsTrusted(ocr: none, vision: vision, lines: const ['Centiskorch', '1O0 HP'], repeatedRead: false),
+        isTrue,
+      );
+      expect(
+        visionReadIsTrusted(ocr: none, vision: vision, lines: const ['Centlskorch'], repeatedRead: false),
+        isTrue,
+      );
+    });
+
+    test('with no OCR name, a second matching vision read is accepted', () {
+      const vision = CardTextParserResult(name: 'Centiskorch VMAX');
+      expect(visionReadIsTrusted(ocr: none, vision: vision, lines: const [], repeatedRead: true), isTrue);
     });
   });
 }

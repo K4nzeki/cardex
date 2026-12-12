@@ -47,6 +47,15 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
   final TCGdexClient _tcgClient = TCGdexClient();
   final ScanLockDetector _scanLockDetector = ScanLockDetector();
 
+  // Once a card is counted it stays "committed" until it has been out of view for _rearmAfter,
+  // so holding one card in front of the camera can't add it again and again.
+  static const Duration _rearmAfter = Duration(milliseconds: 2500);
+  final Set<String> _committedKeys = {};
+  String? _pendingKey;
+  DateTime _lastSeenCommitted = DateTime.fromMillisecondsSinceEpoch(0);
+  String? _lastVisionKey;
+  DateTime _lastVisionAt = DateTime.fromMillisecondsSinceEpoch(0);
+
   DateTime _lastScanTime = DateTime.fromMillisecondsSinceEpoch(0);
   StageLatencyMetrics? _lastLatencyMetrics;
 
@@ -233,6 +242,10 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
     if (_isBusy) return;
 
     final now = DateTime.now();
+    if (_committedKeys.isNotEmpty && now.difference(_lastSeenCommitted) > _rearmAfter) {
+      _committedKeys.clear();
+      _scanLockDetector.reset();
+    }
     if (now.difference(_lastScanTime).inMilliseconds < 150) {
       return;
     }
@@ -284,6 +297,11 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
       stopwatchOcr.stop();
       final ocrMs = stopwatchOcr.elapsedMilliseconds;
 
+      if (_isCommitted(parsed)) {
+        _lastSeenCommitted = now;
+        return;
+      }
+
       int visionMs = 0;
       CardTextParserResult finalParsed = parsed;
       var fromVision = false;
@@ -295,9 +313,25 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
         stopwatchVision.stop();
         visionMs = stopwatchVision.elapsedMilliseconds;
         if (vision != null) {
-          finalParsed = vision;
-          fromVision = true;
+          final vKey = normalizeCardName(vision.name);
+          final repeated = vKey != null &&
+              vKey == _lastVisionKey &&
+              DateTime.now().difference(_lastVisionAt) < const Duration(seconds: 20);
+          _lastVisionKey = vKey;
+          _lastVisionAt = DateTime.now();
+          if (visionReadIsTrusted(ocr: parsed, vision: vision, lines: lines, repeatedRead: repeated)) {
+            finalParsed = vision;
+            fromVision = true;
+          } else {
+            debugPrint('Vision read ignored (unconfirmed): ${vision.name} vs OCR ${parsed.name}');
+            if (!parsed.isValid) _hint.value = 'Checking ${vision.name}…';
+          }
         }
+      }
+
+      if (fromVision && _isCommitted(finalParsed)) {
+        _lastSeenCommitted = now;
+        return;
       }
 
       // A vision hit is already a confident single-frame read; skip the 3-of-5 lock.
@@ -333,7 +367,10 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
           confidence: collectorNum != null ? 0.96 : 0.82,
         );
 
+        _pendingKey = normalizeCardName(cardName);
         await onCardScanned(scanResult);
+        // Lookup, download or the duplicate dialog may have taken a while with the card still in view.
+        _lastSeenCommitted = DateTime.now();
       }
     } catch (e) {
       debugPrint('Scanner processing error: $e');
@@ -478,6 +515,43 @@ Provide your extraction ONLY as a raw, valid JSON object without any markdown wr
       debugPrint('Vision fallback error: $e');
       return null;
     }
+  }
+
+  bool _isCommitted(CardTextParserResult r) {
+    if (!r.isValid) return false;
+    final key = normalizeCardName(r.name);
+    return key != null && _committedKeys.contains(key);
+  }
+
+  void _markCommitted(String resolvedName) {
+    final pending = _pendingKey;
+    final resolved = normalizeCardName(resolvedName);
+    _committedKeys
+      ..addAll([?pending, ?resolved]);
+    _lastSeenCommitted = DateTime.now();
+    _scanLockDetector.reset();
+  }
+
+  Future<bool> _confirmDuplicateScan(CardItem existing) async {
+    if (!mounted) return false;
+    final add = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF17171A),
+        title: const Text('Already scanned', style: TextStyle(color: Colors.white)),
+        content: Text(
+          '${existing.name} (#${existing.collectorNumber}) is already in this batch '
+          '(x${existing.quantity}). Add another copy?',
+          style: const TextStyle(color: Colors.white70),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Skip')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Add copy')),
+        ],
+      ),
+    );
+    return add ?? false;
   }
 
   Future<void> onCardScanned(ScanResult result) async {
@@ -645,7 +719,7 @@ Provide your extraction ONLY as a raw, valid JSON object without any markdown wr
               leading: Image.network(
                 _resolveRemoteImageUrl(c.rawData['image']) ?? '',
                 width: 40,
-                errorBuilder: (_, __, ___) => const Icon(Icons.style),
+                errorBuilder: (_, _, _) => const Icon(Icons.style),
               ),
               title: Text(c.name),
               subtitle: Text('#${c.localId ?? ''} · ${c.id}'),
@@ -730,6 +804,18 @@ Provide your extraction ONLY as a raw, valid JSON object without any markdown wr
         bool isGoldOrFullArt = false,
       }) async {
     final cardId = (cardData['id'] ?? 'unknown').toString();
+    final variantLabel = isGoldOrFullArt ? 'Special / Foil' : 'Normal';
+
+    _markCommitted((cardData['name'] ?? '').toString());
+    final dupIndex = _batchItems.indexWhere(
+      (item) => item.cardId == cardId && item.variant == variantLabel,
+    );
+    if (dupIndex >= 0) {
+      final addAnother = await _confirmDuplicateScan(_batchItems[dupIndex]);
+      _lastSeenCommitted = DateTime.now();
+      if (!addAnother) return;
+    }
+
     final cardDetail = await _tcgClient.getCardDetail(cardId) ?? cardData;
 
     final rawImageUrl = cardDetail['image'] ?? cardData['image'];
@@ -742,7 +828,6 @@ Provide your extraction ONLY as a raw, valid JSON object without any markdown wr
         'Special Set')
         .toString();
     final firstDex = (cardDetail['dexId'] as List?)?.firstOrNull as int?;
-    final variantLabel = isGoldOrFullArt ? 'Special / Foil' : 'Normal';
     final price =
         _extractPrice(cardDetail, variantLabel) ?? _extractPrice(cardData, variantLabel);
 

@@ -5,7 +5,7 @@ class TCGdexClient {
   Future<List<dynamic>> searchCards(String name, {String? localId}) async {
     final uri = Uri.https('api.tcgdex.net', '/v2/en/cards', {
       'name': name,
-      if (localId != null) 'localId': localId,
+      'localId': ?localId,
     });
     for (var attempt = 0; attempt < 2; attempt++) {
       try {

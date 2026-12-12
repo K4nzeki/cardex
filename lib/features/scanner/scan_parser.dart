@@ -461,6 +461,41 @@ class CardTextParser {
   }
 }
 
+/// True when some OCR token is (nearly) the longest word of [name], so a vision read
+/// of that name is backed by what the on-device OCR actually saw on the card.
+bool ocrMentionsName(String name, List<String> lines) {
+  final words = name
+      .split(RegExp(r'\s+'))
+      .map((w) => normalizeCardName(w) ?? '')
+      .where((w) => w.length >= 4)
+      .toList()
+    ..sort((a, b) => b.length.compareTo(a.length));
+  if (words.isEmpty) return false;
+  final target = words.first;
+  final allowed = target.length > 7 ? 2 : 1;
+  for (final line in lines) {
+    for (final token in line.split(RegExp(r'\s+'))) {
+      final t = normalizeCardName(token);
+      if (t != null && t.length >= 4 && editDistance(t, target) <= allowed) return true;
+    }
+  }
+  return false;
+}
+
+/// A single vision read can hallucinate a different card, so it only counts when it is
+/// corroborated: it agrees with the OCR name, or (when OCR found no name) the OCR text
+/// mentions it, or a second vision read returned the same name.
+bool visionReadIsTrusted({
+  required CardTextParserResult ocr,
+  required CardTextParserResult vision,
+  required List<String> lines,
+  required bool repeatedRead,
+}) {
+  if (!vision.isValid) return false;
+  if (ocr.isValid) return namesMatch(ocr.name, vision.name);
+  return repeatedRead || ocrMentionsName(vision.name!, lines);
+}
+
 class ScanLockDetector {
   final List<String?> _recentKeys = [];
 
