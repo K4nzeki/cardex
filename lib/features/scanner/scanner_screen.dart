@@ -13,6 +13,8 @@ import '../../data/api/tcgdex_client.dart';
 import '../../data/db/database_helper.dart';
 import '../../models/card_item.model.dart';
 import 'frame_converter.dart';
+import 'ocr/ocr_codec.dart';
+import 'ocr/title_reader.dart';
 import 'scan_parser.dart';
 
 class ScannerScreen extends StatefulWidget {
@@ -45,6 +47,8 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
 
   final TextRecognizer _textRecognizer = TextRecognizer(script: TextRecognitionScript.latin);
   final TCGdexClient _tcgClient = TCGdexClient();
+  // Neural second opinion for damaged titles (PaddleOCR + TrOCR). Null when disabled via --dart-define=NEURAL_OCR=false.
+  final TitleReader? _titleReader = TitleReader.enabled ? TitleReader() : null;
   final ScanLockDetector _scanLockDetector = ScanLockDetector();
 
   // Once a card is counted it stays "committed" until it has been out of view for _rearmAfter,
@@ -86,6 +90,7 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
       }
     }
     _textRecognizer.close();
+    _titleReader?.dispose();
     _toastTimer?.cancel();
     _hint.dispose();
     super.dispose();
@@ -290,7 +295,27 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
         ..sort((a, b) => a.boundingBox.top.compareTo(b.boundingBox.top));
       final lines = ocrLines.map((l) => l.text).toList();
 
-      final parsed = CardTextParser.parse(lines);
+      var parsed = CardTextParser.parse(lines);
+      // ML Kit locates the title; when its text looks damaged, re-read just that strip with PaddleOCR / TrOCR.
+      if (_titleReader != null && lines.length >= 3 && isSuspiciousName(parsed.name)) {
+        final box = _titleLineBox(ocrLines, parsed);
+        if (box != null) {
+          final better = await _titleReader.improveName(
+            image: image,
+            sensorOrientation: _controller?.description.sensorOrientation ?? 0,
+            titleBox: box,
+          );
+          if (better != null) {
+            parsed = CardTextParserResult(
+              name: better,
+              collectorNumber: parsed.collectorNumber,
+              hp: parsed.hp,
+              attacks: parsed.attacks,
+              rawLines: parsed.rawLines,
+            );
+          }
+        }
+      }
       _hint.value = parsed.isValid
           ? '${parsed.name}${parsed.collectorNumber != null ? ' · ${parsed.collectorNumber}' : ''}'
           : null;
@@ -378,6 +403,23 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
     } finally {
       _isBusy = false;
     }
+  }
+
+  /// Bounding box (upright image coordinates) of the line ML Kit read the card name from.
+  Rect? _titleLineBox(List<TextLine> lines, CardTextParserResult parsed) {
+    final name = parsed.name;
+    if (name != null) {
+      for (final l in lines) {
+        if (CardTextParser.cleanName(l.text) == name) return l.boundingBox;
+      }
+    }
+    // No usable name: take the topmost reasonably wide line that is not obvious card boilerplate.
+    for (final l in lines) {
+      final t = l.text.toLowerCase().replaceAll('é', 'e');
+      final boiler = t.contains('basic') || t.contains('stage') || CardTextParser.noiseKeywords.any(t.contains);
+      if (!boiler && l.text.trim().length >= 3 && l.boundingBox.width > 60) return l.boundingBox;
+    }
+    return null;
   }
 
   // The Anthropic key lives ONLY on the proxy (see worker/). The app knows just the proxy URL and a

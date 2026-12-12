@@ -1,11 +1,13 @@
 import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:cardex/features/scanner/scan_parser.dart';
+import 'package:cardex/features/scanner/ocr/ocr_codec.dart';
 
 void main() {
   visionGuardTests();
   narrowByDetailsTests();
   garbledNameTests();
+  neuralOcrCodecTests();
   group('CardTextParser Tests', () {
     test('Parses collector number 025/102 and cleans Pikachu card name', () {
       final lines = [
@@ -393,6 +395,45 @@ void garbledNameTests() {
         visionReadIsTrusted(ocr: ocr, vision: vision, lines: const ['NAY CentiskorchWMAX', '320 HP'], repeatedRead: false),
         isTrue,
       );
+    });
+  });
+}
+
+
+void neuralOcrCodecTests() {
+  group('neural OCR codec', () {
+    test('isSuspiciousName flags damaged names and spares clean ones', () {
+      expect(isSuspiciousName(null), isTrue);
+      expect(isSuspiciousName('NAY CentiskorchWMAX'), isTrue);
+      expect(isSuspiciousName('CentiskorchVMAX'), isTrue);
+      expect(isSuspiciousName('Ch4rizard'), isTrue);
+      expect(isSuspiciousName('Mewtwo VMAX'), isFalse);
+      expect(isSuspiciousName("Farfetch'd"), isFalse);
+      expect(isSuspiciousName('Porygon2'), isFalse);
+      expect(isSuspiciousName('Iron Valiant ex'), isFalse);
+    });
+
+    test('ctcGreedyDecode collapses repeats and blanks', () {
+      final charset = ppocrCharset('a\nb\nc'); // 0 blank, 1 a, 2 b, 3 c, 4 space
+      List<double> hot(int i) => [for (var k = 0; k < 5; k++) k == i ? 0.9 : 0.025];
+      final read = ctcGreedyDecode([hot(1), hot(1), hot(0), hot(1), hot(2), hot(2), hot(3)], charset)!;
+      expect(read.text, 'aabc');
+      expect(read.confidence, closeTo(0.9, 1e-9));
+      expect(ctcGreedyDecode([hot(0), hot(0)], charset), isNull);
+    });
+
+    test('decodePieces handles sentencepiece and byte-level vocabularies', () {
+      expect(decodePieces(['<s>', '▁Centi', 'skorch', '▁V', 'MAX', '</s>']), 'Centiskorch VMAX');
+      expect(decodePieces(['Cent', 'isk', 'orch', 'ĠV', 'MAX']), 'Centiskorch VMAX');
+    });
+
+    test('pickBestTitleRead repairs text and prefers agreement', () {
+      final best = pickBestTitleRead(const [
+        TitleRead('NAY CentiskorchWMAX', 0.55, 'paddle'),
+        TitleRead('Centiskorch VMAX', 0.7, 'trocr'),
+      ])!;
+      expect(best.text, 'Centiskorch VMAX');
+      expect(pickBestTitleRead(const [TitleRead('Zzz', 0.2, 'paddle')]), isNull);
     });
   });
 }
