@@ -21,6 +21,7 @@ class TitleRead {
 bool isSuspiciousName(String? name) {
   if (name == null || name.trim().length < 3) return true;
   final n = name.trim();
+  if (isRegionalPrefixOnly(n)) return true; // standalone "Galarian" without main name
   if (repairOcrName(n) != n) return true; // junk prefix, WMAX, glued suffix
   if (RegExp(r'[a-z][A-Z]').hasMatch(n)) return true; // "CentiskorchVMAX"
   if (RegExp(r'[A-Za-z]\d').hasMatch(n) && !RegExp(r'^[A-Za-z\-. ]+\d$').hasMatch(n)) return true; // digit inside a word

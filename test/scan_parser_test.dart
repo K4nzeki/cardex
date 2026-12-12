@@ -519,8 +519,34 @@ void foilGlareTests() {
       expect(CardTextParser.cleanName('*Charizardex|'), 'Charizard ex');
     });
 
-    test('nameVariants strips the V-UNION suffix', () {
+    test('nameVariants strips the V-UNION suffix and regional prefix', () {
       expect(nameVariants('Zacian V-UNION'), contains('Zacian'));
+      final galarianVariants = nameVariants('Galarian Moltres VMAX');
+      expect(galarianVariants, containsAll(['Galarian Moltres VMAX', 'Moltres VMAX', 'Galarian Moltres', 'Moltres']));
+    });
+
+    test('multi-line Galarian / regional prefix and VMAX name parsing', () {
+      final multiLine1 = CardTextParser.parse([
+        'BASIC POKEMON',
+        'Galarian',
+        'Moltres VMAX 330 HP',
+        '177/198',
+      ]);
+      expect(multiLine1.name, 'Galarian Moltres VMAX');
+      expect(multiLine1.collectorNumber, '177/198');
+
+      final multiLine2 = CardTextParser.parse([
+        'Galarian',
+        'Sirfetch\'d',
+        'VMAX',
+        '175/192',
+      ]);
+      expect(multiLine2.name, 'Galarian Sirfetch\'d VMAX');
+
+      expect(isRegionalPrefixOnly('Galarian'), isTrue);
+      expect(isRegionalPrefixOnly('Alolan'), isTrue);
+      expect(isRegionalPrefixOnly('Moltres'), isFalse);
+      expect(isSuspiciousName('Galarian'), isTrue);
     });
   });
 

@@ -281,13 +281,30 @@ bool namesMatch(String? a, String? b) {
   return editDistance(x, y) <= (math.min(x.length, y.length) > 10 ? 2 : 1);
 }
 
+const _regionalPrefixes = {'alolan', 'galarian', 'hisuisan', 'hisuian', 'paldean', 'radiant', 'shiny', 'mega', 'm'};
+
+bool isRegionalPrefixOnly(String name) {
+  final norm = normalizeCardName(name);
+  if (norm == null) return false;
+  return _regionalPrefixes.contains(norm);
+}
+
+bool isSuffixOnly(String text) {
+  final cleaned = text.trim().toUpperCase().replaceAll('-', '');
+  return const {'VMAX', 'VSTAR', 'VUNION', 'EX', 'GX', 'V', 'BREAK', 'TAG TEAM'}.contains(cleaned);
+}
+
 /// Alternate spellings to query when the printed name is not in TCGdex as-is.
 List<String> nameVariants(String name) {
   final noPrefix = name.replaceFirst(
     RegExp(r'^(Alolan|Galarian|Hisuian|Paldean|Radiant|Shiny|Mega|M)\s+', caseSensitive: false),
     '',
   );
-  final noSuffix = noPrefix.replaceFirst(
+  final noSuffix = name.replaceFirst(
+    RegExp(r'[\s-]+(ex|GX|V|VMAX|VSTAR|V-UNION|BREAK)$', caseSensitive: false),
+    '',
+  );
+  final baseName = noPrefix.replaceFirst(
     RegExp(r'[\s-]+(ex|GX|V|VMAX|VSTAR|V-UNION|BREAK)$', caseSensitive: false),
     '',
   );
@@ -295,7 +312,8 @@ List<String> nameVariants(String name) {
     name,
     noPrefix,
     noSuffix,
-    if (noSuffix == noPrefix) '$noPrefix ex',
+    baseName,
+    if (baseName == noPrefix) '$noPrefix ex',
   }.where((s) => s.isNotEmpty).toList();
 }
 
@@ -351,7 +369,7 @@ class CardTextParserResult {
     this.rawLines = const [],
   });
 
-  bool get isValid => name != null && name!.isNotEmpty;
+  bool get isValid => name != null && name!.isNotEmpty && !isRegionalPrefixOnly(name!);
 
   String get key => '${name?.toLowerCase().trim() ?? ''}|${collectorNumber?.toLowerCase().trim() ?? ''}';
 }
@@ -479,9 +497,15 @@ class CardTextParser {
       }
 
       final cleaned = cleanName(line);
-      if (cleaned != null && cleaned.length >= 2 && name == null) {
+      if (cleaned != null && cleaned.length >= 2) {
         if (!RegExp(r'^\d+$').hasMatch(cleaned)) {
-          name = cleaned;
+          if (name == null) {
+            name = cleaned;
+          } else if (isRegionalPrefixOnly(name)) {
+            name = '$name $cleaned';
+          } else if (isSuffixOnly(cleaned)) {
+            name = '$name $cleaned';
+          }
         }
       }
     }

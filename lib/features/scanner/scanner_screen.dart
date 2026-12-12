@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -405,12 +406,33 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
     }
   }
 
-  /// Bounding box (upright image coordinates) of the line ML Kit read the card name from.
+  /// Bounding box (upright image coordinates) of the line(s) ML Kit read the card name from.
   Rect? _titleLineBox(List<TextLine> lines, CardTextParserResult parsed) {
     final name = parsed.name;
     if (name != null) {
+      final nameNorm = normalizeCardName(name);
+      final matchingBoxes = <Rect>[];
       for (final l in lines) {
-        if (CardTextParser.cleanName(l.text) == name) return l.boundingBox;
+        final cleaned = CardTextParser.cleanName(l.text);
+        if (cleaned != null && nameNorm != null) {
+          final cNorm = normalizeCardName(cleaned);
+          if (cNorm != null && cNorm.isNotEmpty && (nameNorm.contains(cNorm) || cNorm.contains(nameNorm))) {
+            matchingBoxes.add(l.boundingBox);
+          }
+        }
+      }
+      if (matchingBoxes.isNotEmpty) {
+        double left = matchingBoxes.first.left;
+        double top = matchingBoxes.first.top;
+        double right = matchingBoxes.first.right;
+        double bottom = matchingBoxes.first.bottom;
+        for (final b in matchingBoxes.skip(1)) {
+          left = math.min(left, b.left);
+          top = math.min(top, b.top);
+          right = math.max(right, b.right);
+          bottom = math.max(bottom, b.bottom);
+        }
+        return Rect.fromLTRB(left, top, right, bottom);
       }
     }
     // No usable name: take the topmost reasonably wide line that is not obvious card boilerplate.
