@@ -12,6 +12,7 @@ import 'package:permission_handler/permission_handler.dart';
 import '../../data/api/tcgdex_client.dart';
 import '../../data/db/database_helper.dart';
 import '../../models/card_item.model.dart';
+import 'frame_converter.dart';
 import 'scan_parser.dart';
 
 class ScannerScreen extends StatefulWidget {
@@ -243,7 +244,8 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
 
     try {
       int sharpnessMs = 0;
-      if (image.planes.isNotEmpty) {
+      // Plane 0 is luma only on Android (NV21); on iOS it is interleaved BGRA, so skip the gate there.
+      if (Platform.isAndroid && image.planes.isNotEmpty) {
         final yPlane = image.planes[0];
         final variance = ImageSharpnessEvaluator.computeLaplacianVariance(
           yPlane.bytes,
@@ -345,9 +347,10 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
   DateTime _lastVisionCall = DateTime.fromMillisecondsSinceEpoch(0);
 
   // Build with: flutter run --dart-define=ANTHROPIC_API_KEY=sk-ant-...
-  // shortcut: Android NV21 only (grayscale from the Y plane), iOS returns null; add BGRA path if iOS ships.
+  // Sends a full-color frame: NV21 -> RGB on Android, BGRA -> RGB on iOS.
+  // The key ships inside the app binary and can be extracted: personal builds only.
   Future<CardTextParserResult?> _callVisionApiFallback(CameraImage image) async {
-    if (_visionKey.isEmpty || _controller == null || !Platform.isAndroid) return null;
+    if (_visionKey.isEmpty || _controller == null) return null;
     final now = DateTime.now();
     if (now.difference(_lastVisionCall).inSeconds < 4) return null;
     _lastVisionCall = now;
@@ -396,17 +399,25 @@ Provide your extraction ONLY as a raw, valid JSON object without any markdown wr
 }
 ''';
     try {
-      final y = image.planes.first;
-      final w = image.width, h = image.height, stride = y.bytesPerRow;
-      final rgb = Uint8List(w * h * 3);
-      for (var r = 0; r < h; r++) {
-        for (var c = 0; c < w; c++) {
-          final v = y.bytes[r * stride + c];
-          final o = (r * w + c) * 3;
-          rgb[o] = v;
-          rgb[o + 1] = v;
-          rgb[o + 2] = v;
-        }
+      final w = image.width, h = image.height;
+      final Uint8List rgb;
+      if (Platform.isAndroid) {
+        if (image.planes.length < 2) return null;
+        rgb = FrameConverter.nv21ToRgb(
+          y: image.planes[0].bytes,
+          yStride: image.planes[0].bytesPerRow,
+          vu: image.planes[1].bytes,
+          vuStride: image.planes[1].bytesPerRow,
+          width: w,
+          height: h,
+        );
+      } else {
+        rgb = FrameConverter.bgraToRgb(
+          bytes: image.planes.first.bytes,
+          stride: image.planes.first.bytesPerRow,
+          width: w,
+          height: h,
+        );
       }
       var frame = img.Image.fromBytes(width: w, height: h, bytes: rgb.buffer, numChannels: 3);
       final rotation = _controller!.description.sensorOrientation;
