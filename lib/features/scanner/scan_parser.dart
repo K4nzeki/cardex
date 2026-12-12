@@ -209,6 +209,34 @@ CardCandidate? findBestCardMatch(
   return hasExactNumber || hasMoveEvidence || hasUniqueNameEvidence ? best : null;
 }
 
+/// TCGdex list results carry no attacks/HP; once full details are fetched, keep only the
+/// candidates that agree best with the attack/ability names and HP read from the card.
+/// Returns [detailed] unchanged when nothing agrees, so the caller can still ask the user.
+List<CardCandidate> narrowByDetails(
+  List<CardCandidate> detailed, {
+  int? scannedHp,
+  required List<String> scannedMoves,
+}) {
+  if (detailed.length < 2) return detailed;
+  int scoreOf(CardCandidate c) {
+    var s = 0;
+    final moves = [...c.abilities, ...c.attacks];
+    for (final m in scannedMoves) {
+      if (moves.any((cm) => namesMatch(cm, m))) s += 40;
+    }
+    if (scannedHp != null && c.hp == scannedHp) s += 15;
+    return s;
+  }
+
+  final scores = [for (final c in detailed) scoreOf(c)];
+  final top = scores.reduce(math.max);
+  if (top == 0) return detailed;
+  return [
+    for (var i = 0; i < detailed.length; i++)
+      if (scores[i] == top) detailed[i],
+  ];
+}
+
 String? normalizeCardName(String? name) {
   if (name == null || name.trim().isEmpty) return null;
   return name

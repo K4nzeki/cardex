@@ -658,7 +658,19 @@ Provide your extraction ONLY as a raw, valid JSON object without any markdown wr
           _hint.value = 'No match: $query ${collectorNo ?? '(number not read)'}';
           return;
         }
-        chosen = await _pickCandidate(sameName);
+        // TCGdex list results only carry id/number/name/image, so attacks and HP are empty.
+        // Fetch full details and narrow by what was read off the card (e.g. "Max Discharge",
+        // 180 HP) before bothering the user; a single survivor is chosen automatically.
+        var options = sameName;
+        final details = await Future.wait(sameName.map((c) => _tcgClient.getCardDetail(c.id)));
+        if (details.every((d) => d != null)) {
+          options = narrowByDetails(
+            [for (final d in details) CardCandidate.fromMap(d!)],
+            scannedHp: hp,
+            scannedMoves: attacks ?? const [],
+          );
+        }
+        chosen = options.length == 1 ? options.first : await _pickCandidate(options);
         if (chosen == null) {
           _lastScanHoldTime = DateTime.now().add(const Duration(seconds: 8));
           _hint.value = 'No match: $query ${collectorNo ?? '(number not read)'}';

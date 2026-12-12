@@ -4,6 +4,7 @@ import 'package:cardex/features/scanner/scan_parser.dart';
 
 void main() {
   visionGuardTests();
+  narrowByDetailsTests();
   group('CardTextParser Tests', () {
     test('Parses collector number 025/102 and cleans Pikachu card name', () {
       final lines = [
@@ -345,6 +346,31 @@ void visionGuardTests() {
     test('with no OCR name, a second matching vision read is accepted', () {
       const vision = CardTextParserResult(name: 'Centiskorch VMAX');
       expect(visionReadIsTrusted(ocr: none, vision: vision, lines: const [], repeatedRead: true), isTrue);
+    });
+  });
+}
+
+void narrowByDetailsTests() {
+  group('narrowByDetails', () {
+    CardCandidate card(String id, int hp, List<String> attacks) => CardCandidate(
+          id: id,
+          name: 'Morpeko V',
+          hp: hp,
+          attacks: attacks,
+          rawData: {'id': id},
+        );
+
+    test('keeps the only card whose attack and HP match the scan', () {
+      final a = card('swsh1-79', 180, ['Max Discharge']);
+      final b = card('swsh4.5-37', 200, ['Spinning Attack']);
+      final result = narrowByDetails([a, b], scannedHp: 180, scannedMoves: ['Max Discharge']);
+      expect(result, [a]);
+    });
+
+    test('returns all candidates when nothing matches', () {
+      final a = card('x-1', 180, ['A']);
+      final b = card('x-2', 200, ['B']);
+      expect(narrowByDetails([a, b], scannedHp: null, scannedMoves: ['Zzz']).length, 2);
     });
   });
 }
