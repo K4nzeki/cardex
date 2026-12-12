@@ -527,7 +527,7 @@ Provide your extraction ONLY as a raw, valid JSON object without any markdown wr
     final pending = _pendingKey;
     final resolved = normalizeCardName(resolvedName);
     _committedKeys
-      ..addAll([?pending, ?resolved]);
+      .addAll([?pending, ?resolved]);
     _lastSeenCommitted = DateTime.now();
     _scanLockDetector.reset();
   }
