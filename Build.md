@@ -1,4 +1,4 @@
-# Build and Run
+# run for testing
 
 Use these commands from the project root to prepare, validate, and launch the Flutter app.
 
