@@ -1,4 +1,5 @@
 import 'dart:typed_data';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:cardex/features/scanner/scan_parser.dart';
@@ -12,12 +13,7 @@ void main() {
   foilGlareTests();
   group('CardTextParser Tests', () {
     test('Parses collector number 025/102 and cleans Pikachu card name', () {
-      final lines = [
-        'Basic Pokemon',
-        'Pikachu 60 HP',
-        'Gnaw 10',
-        '025/102',
-      ];
+      final lines = ['Basic Pokemon', 'Pikachu 60 HP', 'Gnaw 10', '025/102'];
       final result = CardTextParser.parse(lines);
 
       expect(result.isValid, isTrue);
@@ -26,11 +22,7 @@ void main() {
     });
 
     test('Parses promo collector number SWSH123 and Stage 1 card name', () {
-      final lines = [
-        'Stage 1 Pokemon',
-        'Charizard 150 HP',
-        'SWSH 123',
-      ];
+      final lines = ['Stage 1 Pokemon', 'Charizard 150 HP', 'SWSH 123'];
       final result = CardTextParser.parse(lines);
 
       expect(result.isValid, isTrue);
@@ -41,7 +33,10 @@ void main() {
     test('Corrects OCR confusions in SV collector numbers', () {
       final result = CardTextParser.parse(['Pikachu', 'Dsvi17/SV122']);
       expect(result.collectorNumber, 'SV117/SV122');
-      expect(CardTextParser.sanitizeCollectorNumber('D sVI17/SV122'), 'SV117/SV122');
+      expect(
+        CardTextParser.sanitizeCollectorNumber('D sVI17/SV122'),
+        'SV117/SV122',
+      );
     });
 
     test('Corrects OCR confusions with regulation marks, letter o vs 0, and spaced numbers', () {
@@ -49,7 +44,10 @@ void main() {
       expect(CardTextParser.sanitizeCollectorNumber('M o09/163'), '009/163');
       expect(CardTextParser.sanitizeCollectorNumber('MM o09/1 63'), '009/163');
       expect(CardTextParser.sanitizeCollectorNumber('E 009/163'), '009/163');
-      expect(CardTextParser.sanitizeCollectorNumber('I MEG  en 001/132'), '001/132');
+      expect(
+        CardTextParser.sanitizeCollectorNumber('I MEG  en 001/132'),
+        '001/132',
+      );
       expect(CardTextParser.sanitizeCollectorNumber('D 038/072'), '038/072');
       expect(CardTextParser.sanitizeCollectorNumber('E009/163'), '009/163');
 
@@ -66,7 +64,10 @@ void main() {
     });
 
     test('Cleans prefixes like Basic, Stage 2, HP while keeping VMAX', () {
-      expect(CardTextParser.cleanName('Basic Mewtwo VMAX 240 HP'), 'Mewtwo VMAX');
+      expect(
+        CardTextParser.cleanName('Basic Mewtwo VMAX 240 HP'),
+        'Mewtwo VMAX',
+      );
       expect(CardTextParser.cleanName('Stage 2 Gengar 130HP'), 'Gengar');
     });
 
@@ -81,7 +82,10 @@ void main() {
   test('Collector number survives symbol noise before it', () {
     expect(CardTextParser.sanitizeCollectorNumber('E 6 009/163 ◆'), '009/163');
     expect(CardTextParser.sanitizeCollectorNumber('E 009/163'), '009/163');
-    expect(CardTextParser.sanitizeCollectorNumber('I MEG  en 001/132'), '001/132');
+    expect(
+      CardTextParser.sanitizeCollectorNumber('I MEG  en 001/132'),
+      '001/132',
+    );
     expect(CardTextParser.sanitizeCollectorNumber('D 038/072'), '038/072');
   });
 
@@ -97,11 +101,10 @@ void main() {
   });
 
   group('ScanLockDetector Stability Tests', () {
-    test('Locks after the same card appears in three of five frames', () {
+    test('Locks after the same card appears in two of three frames', () {
       final detector = ScanLockDetector();
       const r1 = CardTextParserResult(name: 'Ditto VMAX');
 
-      expect(detector.processFrame(r1), isFalse);
       expect(detector.processFrame(r1), isFalse);
       expect(detector.processFrame(r1), isTrue);
     });
@@ -115,8 +118,18 @@ void main() {
       ];
 
       expect(detector.processFrame(frames[0]), isFalse);
-      expect(detector.processFrame(frames[1]), isFalse);
-      expect(detector.processFrame(frames[2]), isTrue);
+      expect(detector.processFrame(frames[1]), isTrue);
+    });
+
+    test('Locks on a stable number when glare garbles the name each frame', () {
+      final detector = ScanLockDetector();
+      const frames = [
+        CardTextParserResult(name: 'Arnivine', collectorNumber: '009/163'),
+        CardTextParserResult(name: 'Carnivine', collectorNumber: '009/163'),
+      ];
+
+      expect(detector.processFrame(frames[0]), isFalse);
+      expect(detector.processFrame(frames[1]), isTrue);
     });
 
     test('Does not lock on one valid frame or invalid frames', () {
@@ -132,7 +145,11 @@ void main() {
 
   group('damaged VMAX with glued HP', () {
     test('"Charizard VaX330" + separate VMAX line becomes one clean name, HP and number kept', () {
-      final r = CardTextParser.parse(['Charizard VaX330', 'VMAX', 'D SV107/122']);
+      final r = CardTextParser.parse([
+        'Charizard VaX330',
+        'VMAX',
+        'D SV107/122',
+      ]);
       expect(r.name, 'Charizard VMAX');
       expect(r.collectorNumber, 'SV107/122');
     });
@@ -144,7 +161,10 @@ void main() {
     });
 
     test('No second VMAX when the name already has one', () {
-      expect(CardTextParser.parse(['Charizard VMAX', 'VMAX']).name, 'Charizard VMAX');
+      expect(
+        CardTextParser.parse(['Charizard VMAX', 'VMAX']).name,
+        'Charizard VMAX',
+      );
     });
 
     test('repairOcrName fixes VaX and glued HP, leaves real names alone', () {
@@ -155,22 +175,41 @@ void main() {
   });
 
   group('ScanLockDetector consensus', () {
-    test('Keeps the number read in earlier frames when the newest frame lost it', () {
-      final detector = ScanLockDetector();
-      detector.processFrame(const CardTextParserResult(name: 'Ditto VMAX', collectorNumber: 'SV087/122'));
-      detector.processFrame(const CardTextParserResult(name: 'Ditto VMAX', collectorNumber: 'SV087'));
-      detector.processFrame(const CardTextParserResult(name: 'Ditto VMAX'));
+    test(
+      'Keeps the number read in earlier frames when the newest frame lost it',
+      () {
+        final detector = ScanLockDetector();
+        detector.processFrame(
+          const CardTextParserResult(
+            name: 'Ditto VMAX',
+            collectorNumber: 'SV087/122',
+          ),
+        );
+        detector.processFrame(
+          const CardTextParserResult(
+            name: 'Ditto VMAX',
+            collectorNumber: 'SV087',
+          ),
+        );
+        detector.processFrame(const CardTextParserResult(name: 'Ditto VMAX'));
 
-      final c = detector.consensus!;
-      expect(c.name, 'Ditto VMAX');
-      expect(c.collectorNumber, 'SV087/122');
-    });
+        final c = detector.consensus!;
+        expect(c.name, 'Ditto VMAX');
+        expect(c.collectorNumber, 'SV087/122');
+      },
+    );
 
     test('A single misread number loses the vote', () {
       final detector = ScanLockDetector();
-      detector.processFrame(const CardTextParserResult(name: 'Pikachu', collectorNumber: 'SV067'));
-      detector.processFrame(const CardTextParserResult(name: 'Pikachu', collectorNumber: 'SV087'));
-      detector.processFrame(const CardTextParserResult(name: 'Pikachu', collectorNumber: 'SV087'));
+      detector.processFrame(
+        const CardTextParserResult(name: 'Pikachu', collectorNumber: 'SV067'),
+      );
+      detector.processFrame(
+        const CardTextParserResult(name: 'Pikachu', collectorNumber: 'SV087'),
+      );
+      detector.processFrame(
+        const CardTextParserResult(name: 'Pikachu', collectorNumber: 'SV087'),
+      );
 
       expect(detector.consensus!.collectorNumber, 'SV087');
     });
@@ -178,8 +217,12 @@ void main() {
     test('Ignores frames of a different card and has no consensus without a valid frame', () {
       final detector = ScanLockDetector();
       expect(detector.consensus, isNull);
-      detector.processFrame(const CardTextParserResult(name: 'Mew', collectorNumber: 'GG04/GG70'));
-      detector.processFrame(const CardTextParserResult(name: 'Ditto', collectorNumber: '025/102'));
+      detector.processFrame(
+        const CardTextParserResult(name: 'Mew', collectorNumber: 'GG04/GG70'),
+      );
+      detector.processFrame(
+        const CardTextParserResult(name: 'Ditto', collectorNumber: '025/102'),
+      );
 
       expect(detector.consensus!.collectorNumber, '025/102');
       detector.processFrame(const CardTextParserResult(name: null));
@@ -209,7 +252,11 @@ void main() {
           }
         }
       }
-      final variance = ImageSharpnessEvaluator.computeLaplacianVariance(dummyBytes, width, height);
+      final variance = ImageSharpnessEvaluator.computeLaplacianVariance(
+        dummyBytes,
+        width,
+        height,
+      );
       expect(variance, greaterThan(0.0));
     });
   });
@@ -223,75 +270,81 @@ void main() {
     });
 
     test('CardCandidate.fromMap falls back to id prefix/suffix if localId is missing', () {
-      final map = {
-        'id': 'swsh4.5-SV087',
-        'name': 'Galarian Perrserker',
-      };
+      final map = {'id': 'swsh4.5-SV087', 'name': 'Galarian Perrserker'};
       final candidate = CardCandidate.fromMap(map);
       expect(candidate.localId, 'SV087');
     });
 
-    test('findBestCardMatch prefers SV087 over 085 when scanned SV087/SV122', () {
-      final c1 = CardCandidate.fromMap({
-        'id': 'swsh12.5-085',
-        'name': 'Galarian Perrserker',
-        'localId': '085',
-      });
-      final c2 = CardCandidate.fromMap({
-        'id': 'swsh4.5-SV087',
-        'name': 'Galarian Perrserker',
-        'localId': 'SV087',
-      });
+    test(
+      'findBestCardMatch prefers SV087 over 085 when scanned SV087/SV122',
+      () {
+        final c1 = CardCandidate.fromMap({
+          'id': 'swsh12.5-085',
+          'name': 'Galarian Perrserker',
+          'localId': '085',
+        });
+        final c2 = CardCandidate.fromMap({
+          'id': 'swsh4.5-SV087',
+          'name': 'Galarian Perrserker',
+          'localId': 'SV087',
+        });
 
-      final best = findBestCardMatch(
-        [c1, c2],
-        scannedNumber: 'SV087/SV122',
-        scannedHp: null,
-        scannedAbilitiesOrAttacks: [],
-      );
+        final best = findBestCardMatch(
+          [c1, c2],
+          scannedNumber: 'SV087/SV122',
+          scannedHp: null,
+          scannedAbilitiesOrAttacks: [],
+        );
 
-      expect(best, isNotNull);
-      expect(best!.id, 'swsh4.5-SV087');
-    });
+        expect(best, isNotNull);
+        expect(best!.id, 'swsh4.5-SV087');
+      },
+    );
 
-    test('Selects a unique exact-name result when other scan details are missing', () {
-      final candidate = CardCandidate.fromMap({
-        'id': 'set-pikachu-1',
-        'name': 'Pikachu',
-        'localId': '1',
-      });
+    test(
+      'Selects a unique exact-name result when other scan details are missing',
+      () {
+        final candidate = CardCandidate.fromMap({
+          'id': 'set-pikachu-1',
+          'name': 'Pikachu',
+          'localId': '1',
+        });
 
-      final best = findBestCardMatch(
-        [candidate],
-        scannedName: 'Pikachu',
-        scannedNumber: null,
-        scannedHp: null,
-        scannedAbilitiesOrAttacks: [],
-      );
+        final best = findBestCardMatch(
+          [candidate],
+          scannedName: 'Pikachu',
+          scannedNumber: null,
+          scannedHp: null,
+          scannedAbilitiesOrAttacks: [],
+        );
 
-      expect(best?.id, 'set-pikachu-1');
-    });
+        expect(best?.id, 'set-pikachu-1');
+      },
+    );
 
-    test('Does not return a different card number based on matching attacks', () {
-      final candidate = CardCandidate.fromMap({
-        'id': 'swsh12.5-085',
-        'name': 'Galarian Perrserker',
-        'localId': '085',
-        'attacks': [
-          {'name': 'Metal Claw'},
-        ],
-      });
+    test(
+      'Does not return a different card number based on matching attacks',
+      () {
+        final candidate = CardCandidate.fromMap({
+          'id': 'swsh12.5-085',
+          'name': 'Galarian Perrserker',
+          'localId': '085',
+          'attacks': [
+            {'name': 'Metal Claw'},
+          ],
+        });
 
-      final best = findBestCardMatch(
-        [candidate],
-        scannedName: 'Galarian Perrserker',
-        scannedNumber: 'SV087/SV122',
-        scannedHp: null,
-        scannedAbilitiesOrAttacks: ['Metal Claw'],
-      );
+        final best = findBestCardMatch(
+          [candidate],
+          scannedName: 'Galarian Perrserker',
+          scannedNumber: 'SV087/SV122',
+          scannedHp: null,
+          scannedAbilitiesOrAttacks: ['Metal Claw'],
+        );
 
-      expect(best, isNull);
-    });
+        expect(best, isNull);
+      },
+    );
 
     test('Does not choose between equally plausible same-name variants', () {
       final candidates = [
@@ -324,47 +377,73 @@ void main() {
       expect(best, isNull);
     });
 
-    test('Rejects partial-name results when collector numbers happen to match', () {
-      final candidate = CardCandidate.fromMap({
-        'id': 'set-25',
-        'name': 'Flying Pikachu VMAX',
-        'localId': '025',
-      });
+    test(
+      'Rejects partial-name results when collector numbers happen to match',
+      () {
+        final candidate = CardCandidate.fromMap({
+          'id': 'set-25',
+          'name': 'Flying Pikachu VMAX',
+          'localId': '025',
+        });
 
-      final best = findBestCardMatch(
-        [candidate],
-        scannedName: 'Pikachu',
-        scannedNumber: '025/102',
-        scannedHp: null,
-        scannedAbilitiesOrAttacks: [],
-      );
+        final best = findBestCardMatch(
+          [candidate],
+          scannedName: 'Pikachu',
+          scannedNumber: '025/102',
+          scannedHp: null,
+          scannedAbilitiesOrAttacks: [],
+        );
 
-      expect(best, isNull);
-    });
+        expect(best, isNull);
+      },
+    );
   });
 
   group('Fuzzy name matching', () {
-    test('editDistance and namesMatch tolerate one typo, not a suffix swap', () {
-      expect(editDistance('charzard', 'charizard'), 1);
-      expect(namesMatch('Charzard', 'Charizard'), isTrue);
-      expect(namesMatch('Charizard', 'Charizard ex'), isFalse);
-    });
+    test(
+      'editDistance and namesMatch tolerate one typo, not a suffix swap',
+      () {
+        expect(editDistance('charzard', 'charizard'), 1);
+        expect(namesMatch('Charzard', 'Charizard'), isTrue);
+        expect(namesMatch('Charizard', 'Charizard ex'), isFalse);
+      },
+    );
 
     test('nameVariants strips regional prefix and toggles ex', () {
-      expect(nameVariants('Alolan Vulpix'), ['Alolan Vulpix', 'Vulpix', 'Vulpix ex']);
+      expect(nameVariants('Alolan Vulpix'), [
+        'Alolan Vulpix',
+        'Vulpix',
+        'Vulpix ex',
+      ]);
       expect(nameVariants('Charizard ex'), ['Charizard ex', 'Charizard']);
     });
 
     test('findBestCardMatch accepts a typo name only with exact number', () {
       final cards = [
-        CardCandidate.fromMap({'id': 'sv03-004', 'name': 'Charizard', 'localId': '004'}),
+        CardCandidate.fromMap({
+          'id': 'sv03-004',
+          'name': 'Charizard',
+          'localId': '004',
+        }),
       ];
       expect(
-        findBestCardMatch(cards, scannedName: 'Charzard', scannedNumber: '004/197', scannedHp: null, scannedAbilitiesOrAttacks: const []),
+        findBestCardMatch(
+          cards,
+          scannedName: 'Charzard',
+          scannedNumber: '004/197',
+          scannedHp: null,
+          scannedAbilitiesOrAttacks: const [],
+        ),
         isNotNull,
       );
       expect(
-        findBestCardMatch(cards, scannedName: 'Charzard', scannedNumber: null, scannedHp: null, scannedAbilitiesOrAttacks: const []),
+        findBestCardMatch(
+          cards,
+          scannedName: 'Charzard',
+          scannedNumber: null,
+          scannedHp: null,
+          scannedAbilitiesOrAttacks: const [],
+        ),
         isNull,
       );
     });
@@ -379,15 +458,28 @@ void visionGuardTests() {
     test('rejects a vision name that contradicts the OCR name', () {
       const vision = CardTextParserResult(name: 'Centiskorch VMAX');
       expect(
-        visionReadIsTrusted(ocr: ocrEternatus, vision: vision, lines: const ['Eternatus VMAX'], repeatedRead: true),
+        visionReadIsTrusted(
+          ocr: ocrEternatus,
+          vision: vision,
+          lines: const ['Eternatus VMAX'],
+          repeatedRead: true,
+        ),
         isFalse,
       );
     });
 
     test('accepts a vision read that agrees with OCR', () {
-      const vision = CardTextParserResult(name: 'Eternatus VMAX', collectorNumber: 'SV122/SV122');
+      const vision = CardTextParserResult(
+        name: 'Eternatus VMAX',
+        collectorNumber: 'SV122/SV122',
+      );
       expect(
-        visionReadIsTrusted(ocr: ocrEternatus, vision: vision, lines: const [], repeatedRead: false),
+        visionReadIsTrusted(
+          ocr: ocrEternatus,
+          vision: vision,
+          lines: const [],
+          repeatedRead: false,
+        ),
         isTrue,
       );
     });
@@ -395,7 +487,12 @@ void visionGuardTests() {
     test('with no OCR name, a lone unsupported vision read is rejected', () {
       const vision = CardTextParserResult(name: 'Centiskorch VMAX');
       expect(
-        visionReadIsTrusted(ocr: none, vision: vision, lines: const ['Eternatus', 'VMAX', '330 HP'], repeatedRead: false),
+        visionReadIsTrusted(
+          ocr: none,
+          vision: vision,
+          lines: const ['Eternatus', 'VMAX', '330 HP'],
+          repeatedRead: false,
+        ),
         isFalse,
       );
     });
@@ -403,52 +500,80 @@ void visionGuardTests() {
     test('with no OCR name, OCR text mentioning the word (even with a typo) supports it', () {
       const vision = CardTextParserResult(name: 'Centiskorch VMAX');
       expect(
-        visionReadIsTrusted(ocr: none, vision: vision, lines: const ['Centiskorch', '1O0 HP'], repeatedRead: false),
+        visionReadIsTrusted(
+          ocr: none,
+          vision: vision,
+          lines: const ['Centiskorch', '1O0 HP'],
+          repeatedRead: false,
+        ),
         isTrue,
       );
       expect(
-        visionReadIsTrusted(ocr: none, vision: vision, lines: const ['Centlskorch'], repeatedRead: false),
+        visionReadIsTrusted(
+          ocr: none,
+          vision: vision,
+          lines: const ['Centlskorch'],
+          repeatedRead: false,
+        ),
         isTrue,
       );
     });
 
     test('with no OCR name, a second matching vision read is accepted', () {
       const vision = CardTextParserResult(name: 'Centiskorch VMAX');
-      expect(visionReadIsTrusted(ocr: none, vision: vision, lines: const [], repeatedRead: true), isTrue);
+      expect(
+        visionReadIsTrusted(
+          ocr: none,
+          vision: vision,
+          lines: const [],
+          repeatedRead: true,
+        ),
+        isTrue,
+      );
     });
   });
 }
 
 void narrowByDetailsTests() {
   group('narrowByDetails', () {
-    CardCandidate card(String id, int hp, List<String> attacks) => CardCandidate(
-      id: id,
-      name: 'Morpeko V',
-      hp: hp,
-      attacks: attacks,
-      rawData: {'id': id},
-    );
+    CardCandidate card(String id, int hp, List<String> attacks) =>
+        CardCandidate(
+          id: id,
+          name: 'Morpeko V',
+          hp: hp,
+          attacks: attacks,
+          rawData: {'id': id},
+        );
 
     test('keeps the only card whose attack and HP match the scan', () {
       final a = card('swsh1-79', 180, ['Max Discharge']);
       final b = card('swsh4.5-37', 200, ['Spinning Attack']);
-      final result = narrowByDetails([a, b], scannedHp: 180, scannedMoves: ['Max Discharge']);
+      final result = narrowByDetails(
+        [a, b],
+        scannedHp: 180,
+        scannedMoves: ['Max Discharge'],
+      );
       expect(result, [a]);
     });
 
     test('returns all candidates when nothing matches', () {
       final a = card('x-1', 180, ['A']);
       final b = card('x-2', 200, ['B']);
-      expect(narrowByDetails([a, b], scannedHp: null, scannedMoves: ['Zzz']).length, 2);
+      expect(
+        narrowByDetails([a, b], scannedHp: null, scannedMoves: ['Zzz']).length,
+        2,
+      );
     });
   });
 }
 
-
 void garbledNameTests() {
   group('garbled OCR names', () {
     test('repairs junk prefix, W-for-V and glued suffix', () {
-      expect(CardTextParser.cleanName('NAY CentiskorchWMAX'), 'Centiskorch VMAX');
+      expect(
+        CardTextParser.cleanName('NAY CentiskorchWMAX'),
+        'Centiskorch VMAX',
+      );
       expect(repairOcrName('Eternatus WMAX'), 'Eternatus VMAX');
       expect(repairOcrName('Mewtwo VMAX'), 'Mewtwo VMAX');
       expect(repairOcrName('M Charizard ex'), 'M Charizard ex');
@@ -458,13 +583,17 @@ void garbledNameTests() {
       const ocr = CardTextParserResult(name: 'NAY CentiskorchWMAX');
       const vision = CardTextParserResult(name: 'Centiskorch VMAX');
       expect(
-        visionReadIsTrusted(ocr: ocr, vision: vision, lines: const ['NAY CentiskorchWMAX', '320 HP'], repeatedRead: false),
+        visionReadIsTrusted(
+          ocr: ocr,
+          vision: vision,
+          lines: const ['NAY CentiskorchWMAX', '320 HP'],
+          repeatedRead: false,
+        ),
         isTrue,
       );
     });
   });
 }
-
 
 void neuralOcrCodecTests() {
   group('neural OCR codec', () {
@@ -481,17 +610,35 @@ void neuralOcrCodecTests() {
     });
 
     test('ctcGreedyDecode collapses repeats and blanks', () {
-      final charset = ppocrCharset('a\nb\nc'); // 0 blank, 1 a, 2 b, 3 c, 4 space
-      List<double> hot(int i) => [for (var k = 0; k < 5; k++) k == i ? 0.9 : 0.025];
-      final read = ctcGreedyDecode([hot(1), hot(1), hot(0), hot(1), hot(2), hot(2), hot(3)], charset)!;
+      final charset = ppocrCharset(
+        'a\nb\nc',
+      ); // 0 blank, 1 a, 2 b, 3 c, 4 space
+      List<double> hot(int i) => [
+        for (var k = 0; k < 5; k++) k == i ? 0.9 : 0.025,
+      ];
+      final read = ctcGreedyDecode([
+        hot(1),
+        hot(1),
+        hot(0),
+        hot(1),
+        hot(2),
+        hot(2),
+        hot(3),
+      ], charset)!;
       expect(read.text, 'aabc');
       expect(read.confidence, closeTo(0.9, 1e-9));
       expect(ctcGreedyDecode([hot(0), hot(0)], charset), isNull);
     });
 
     test('decodePieces handles sentencepiece and byte-level vocabularies', () {
-      expect(decodePieces(['<s>', '▁Centi', 'skorch', '▁V', 'MAX', '</s>']), 'Centiskorch VMAX');
-      expect(decodePieces(['Cent', 'isk', 'orch', 'ĠV', 'MAX']), 'Centiskorch VMAX');
+      expect(
+        decodePieces(['<s>', '▁Centi', 'skorch', '▁V', 'MAX', '</s>']),
+        'Centiskorch VMAX',
+      );
+      expect(
+        decodePieces(['Cent', 'isk', 'orch', 'ĠV', 'MAX']),
+        'Centiskorch VMAX',
+      );
     });
 
     test('pickBestTitleRead repairs text and prefers agreement', () {
@@ -500,7 +647,10 @@ void neuralOcrCodecTests() {
         TitleRead('Centiskorch VMAX', 0.7, 'trocr'),
       ])!;
       expect(best.text, 'Centiskorch VMAX');
-      expect(pickBestTitleRead(const [TitleRead('Zzz', 0.2, 'paddle')]), isNull);
+      expect(
+        pickBestTitleRead(const [TitleRead('Zzz', 0.2, 'paddle')]),
+        isNull,
+      );
     });
   });
 }
@@ -512,7 +662,10 @@ void foilGlareTests() {
       expect(CardTextParser.sanitizeCollectorNumber('SWSH 123'), 'SWSH123');
       expect(CardTextParser.sanitizeCollectorNumber('SVP001'), 'SVP001');
       expect(CardTextParser.sanitizeCollectorNumber('G SVP 001'), 'SVP001');
-      expect(CardTextParser.sanitizeCollectorNumber('SV087/SV122'), 'SV087/SV122');
+      expect(
+        CardTextParser.sanitizeCollectorNumber('SV087/SV122'),
+        'SV087/SV122',
+      );
       expect(CardTextParser.sanitizeCollectorNumber('GG04/GG70'), 'GG04/GG70');
       expect(CardTextParser.sanitizeCollectorNumber('TG12/TG30'), 'TG12/TG30');
       expect(CardTextParser.sanitizeCollectorNumber('SM01'), 'SM01');
@@ -526,7 +679,12 @@ void foilGlareTests() {
     });
 
     test('attack lines are not mistaken for collector numbers', () {
-      final r = CardTextParser.parse(['Pikachu V', 'Gnaw 10', 'Spark 30', 'SWSH123']);
+      final r = CardTextParser.parse([
+        'Pikachu V',
+        'Gnaw 10',
+        'Spark 30',
+        'SWSH123',
+      ]);
       expect(r.collectorNumber, 'SWSH123');
     });
 
@@ -537,18 +695,40 @@ void foilGlareTests() {
       expect(normalizeCardNumber('GG04/GG70'), 'GG4');
     });
 
-    test('SVP print matches a prefix-less TCGdex localId, exact prefix still wins', () {
-      final promo = CardCandidate.fromMap({'id': 'svp-001', 'name': 'Pikachu', 'localId': '001'});
-      expect(
-        findBestCardMatch([promo], scannedName: 'Pikachu', scannedNumber: 'SVP001', scannedHp: null, scannedAbilitiesOrAttacks: []),
-        isNotNull,
-      );
-      final other = CardCandidate.fromMap({'id': 'x-svp001', 'name': 'Pikachu', 'localId': 'SVP001'});
-      final best = findBestCardMatch([promo, other],
-          scannedName: 'Pikachu', scannedNumber: 'SVP001', scannedHp: null, scannedAbilitiesOrAttacks: []);
-      expect(best?.id, 'x-svp001');
-      expect(cardNumbersMatch('SV87', '85'), isFalse);
-    });
+    test(
+      'SVP print matches a prefix-less TCGdex localId, exact prefix still wins',
+      () {
+        final promo = CardCandidate.fromMap({
+          'id': 'svp-001',
+          'name': 'Pikachu',
+          'localId': '001',
+        });
+        expect(
+          findBestCardMatch(
+            [promo],
+            scannedName: 'Pikachu',
+            scannedNumber: 'SVP001',
+            scannedHp: null,
+            scannedAbilitiesOrAttacks: [],
+          ),
+          isNotNull,
+        );
+        final other = CardCandidate.fromMap({
+          'id': 'x-svp001',
+          'name': 'Pikachu',
+          'localId': 'SVP001',
+        });
+        final best = findBestCardMatch(
+          [promo, other],
+          scannedName: 'Pikachu',
+          scannedNumber: 'SVP001',
+          scannedHp: null,
+          scannedAbilitiesOrAttacks: [],
+        );
+        expect(best?.id, 'x-svp001');
+        expect(cardNumbersMatch('SV87', '85'), isFalse);
+      },
+    );
   });
 
   group('glare-damaged suffix names', () {
@@ -572,7 +752,16 @@ void foilGlareTests() {
     });
 
     test('clean names and hyphenated old suffixes are untouched', () {
-      for (final n in ['Mewtwo-EX', 'Charizard-GX', 'Iron Valiant ex', 'Mr. Mime', "Farfetch'd", 'Porygon2', 'Vileplume', 'Mewtwo V']) {
+      for (final n in [
+        'Mewtwo-EX',
+        'Charizard-GX',
+        'Iron Valiant ex',
+        'Mr. Mime',
+        "Farfetch'd",
+        'Porygon2',
+        'Vileplume',
+        'Mewtwo V',
+      ]) {
         expect(repairOcrName(n), n);
       }
     });
@@ -586,7 +775,15 @@ void foilGlareTests() {
     test('nameVariants strips the V-UNION suffix and regional prefix', () {
       expect(nameVariants('Zacian V-UNION'), contains('Zacian'));
       final galarianVariants = nameVariants('Galarian Moltres VMAX');
-      expect(galarianVariants, containsAll(['Galarian Moltres VMAX', 'Moltres VMAX', 'Galarian Moltres', 'Moltres']));
+      expect(
+        galarianVariants,
+        containsAll([
+          'Galarian Moltres VMAX',
+          'Moltres VMAX',
+          'Galarian Moltres',
+          'Moltres',
+        ]),
+      );
     });
 
     test('multi-line Galarian / regional prefix and VMAX name parsing', () {
@@ -628,7 +825,8 @@ void foilGlareTests() {
       expect(out.getPixel(0, 0).r, lessThan(60));
       expect(out.getPixel(15, 0).r, greaterThan(200));
 
-      final flat = img.Image(width: 8, height: 8)..clear(img.ColorRgb8(128, 128, 128));
+      final flat = img.Image(width: 8, height: 8)
+        ..clear(img.ColorRgb8(128, 128, 128));
       expect(identical(enhanceForOcr(flat), flat), isTrue);
     });
   });

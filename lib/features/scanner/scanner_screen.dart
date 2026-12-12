@@ -4,6 +4,9 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:camera/camera.dart';
+import 'package:camera_platform_interface/camera_platform_interface.dart'
+    show CameraImageData, CameraImageFormat, CameraImagePlane;
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
@@ -82,6 +85,11 @@ class _ScannerScreenState extends State<ScannerScreen>
 
   // Live "what the scanner sees" chip; ValueNotifier avoids full-screen rebuilds.
   final ValueNotifier<String?> _hint = ValueNotifier(null);
+
+  // Stage trace, one logcat line per stage. prefix `Scan:`; grep with `adb logcat | grep -i flutter`.
+  static void _log(String stage, Object? detail) {
+    if (kDebugMode) debugPrint('Scan:$stage $detail');
+  }
 
   // Zoom & Tap-to-Focus camera controls
   double _minZoomLevel = 1.0;
@@ -203,13 +211,21 @@ class _ScannerScreenState extends State<ScannerScreen>
         await _controller!.setFocusMode(FocusMode.auto);
         await _controller!.setFocusPoint(const Offset(0.5, 0.5));
         await _controller!.setExposureMode(ExposureMode.auto);
+        // Slightly negative EV keeps foil glare from blowing out; clamp to the device range.
+        try {
+          final minEv = await _controller!.getMinExposureOffset();
+          final maxEv = await _controller!.getMaxExposureOffset();
+          final ev = -0.5.clamp(minEv, maxEv).toDouble();
+          if (ev != 0) await _controller!.setExposureOffset(ev);
+        } catch (_) {}
       } catch (_) {}
 
-      if (_isTorchOn) {
-        try {
-          await _controller!.setFlashMode(FlashMode.torch);
-        } catch (_) {}
-      }
+      // Torch stays off by default; pin it explicitly so nothing fires a flash on its own.
+      try {
+        await _controller!.setFlashMode(
+          _isTorchOn ? FlashMode.torch : FlashMode.off,
+        );
+      } catch (_) {}
 
       if (mounted) {
         setState(() {
@@ -381,8 +397,11 @@ class _ScannerScreenState extends State<ScannerScreen>
     } catch (_) {}
   }
 
-  Future<void> _processCameraImage(CameraImage image) async {
-    if (_isBusy) return;
+  Future<void> _processCameraImage(
+    CameraImage image, {
+    bool force = false,
+  }) async {
+    if (_isBusy && !force) return;
 
     final now = DateTime.now();
     if (_committedKeys.isNotEmpty &&
@@ -390,11 +409,15 @@ class _ScannerScreenState extends State<ScannerScreen>
       _committedKeys.clear();
       _scanLockDetector.reset();
     }
-    if (now.difference(_lastScanTime).inMilliseconds < 150) {
+    if (!force && now.difference(_lastScanTime).inMilliseconds < 150) {
       return;
     }
     _lastScanTime = now;
     _isBusy = true;
+    _log(
+      'frame',
+      '${image.width}x${image.height} planes=${image.planes.length} fmt=${image.format.raw}',
+    );
 
     final stopwatchTotal = Stopwatch()..start();
     final stopwatchSharpness = Stopwatch()..start();
@@ -412,8 +435,11 @@ class _ScannerScreenState extends State<ScannerScreen>
         stopwatchSharpness.stop();
         sharpnessMs = stopwatchSharpness.elapsedMilliseconds;
 
-        if (variance < 8.0) {
-          _isBusy = false;
+        if (variance < 8.0 && !force) {
+          // Foil glare flattens contrast, so this gate was silently dropping every
+          // frame of a shiny card. Log it and keep the hint alive instead.
+          _log('sharpness-skip', variance.toStringAsFixed(1));
+          _hint.value ??= 'Scanning… hold the card steady';
           return;
         }
       } else {
@@ -428,13 +454,47 @@ class _ScannerScreenState extends State<ScannerScreen>
         return;
       }
 
+      _log(
+        'inputImage',
+        'built nv21 ${image.width}x${image.height} rot=${_controller?.description.sensorOrientation}',
+      );
       final recognizedText = await _textRecognizer.processImage(inputImage);
+      _log('ocr', 'blocks=${recognizedText.blocks.length}');
       // Top-to-bottom order so the card name (top strip) wins over body text.
       final ocrLines = [for (final b in recognizedText.blocks) ...b.lines]
         ..sort((a, b) => a.boundingBox.top.compareTo(b.boundingBox.top));
       final lines = ocrLines.map((l) => l.text).toList();
+      _log('ocrLines', '${lines.length} chars=${lines.join(' ').length}');
 
       var parsed = CardTextParser.parse(lines);
+      _log('parsed', 'name=${parsed.name} num=${parsed.collectorNumber}');
+      // Name lost to glare but a clean number survived: recover the name from the local catalog.
+      if (!parsed.isValid && parsed.collectorNumber != null) {
+        try {
+          final byNumber = await _catalogMatcher.search(
+            localId: parsed.collectorNumber,
+          );
+          final sameNumber = byNumber
+              .where(
+                (m) =>
+                    normalizeCardNumber(m.localId) ==
+                    normalizeCardNumber(parsed.collectorNumber),
+              )
+              .toList();
+          if (sameNumber.length == 1) {
+            _log('catalog-by-number', 'name=${sameNumber.first.name}');
+            parsed = CardTextParserResult(
+              name: sameNumber.first.name,
+              collectorNumber: parsed.collectorNumber,
+              rawLines: parsed.rawLines,
+            );
+          } else {
+            _log('catalog-by-number', 'candidates=${sameNumber.length}');
+          }
+        } catch (e) {
+          _log('catalog-by-number-error', e);
+        }
+      }
       // ML Kit locates the title; when its text looks damaged, re-read just that strip with PaddleOCR / TrOCR.
       if (_titleReader != null &&
           lines.length >= 3 &&
@@ -459,6 +519,7 @@ class _ScannerScreenState extends State<ScannerScreen>
       final catalogMatches = await _updateLocalCatalog(image, parsed, now);
       final catalogFrameUpdated =
           _lastCatalogVisualAt != previousCatalogFrameAt;
+      _log('catalog', 'matches=${catalogMatches.length}');
       _hint.value = _scanHint(parsed, catalogMatches);
       stopwatchOcr.stop();
       final ocrMs = stopwatchOcr.elapsedMilliseconds;
@@ -519,11 +580,13 @@ class _ScannerScreenState extends State<ScannerScreen>
         return;
       }
 
-      // Don't count cached fingerprints as new frames in the 3-of-5 stability window.
+      // Don't count cached fingerprints as new frames in the 2-of-3 stability window.
       final isStableScan =
           fromVision ||
+          force ||
           ((parsed.isValid || catalogFrameUpdated) &&
               _scanLockDetector.processFrame(finalParsed));
+      _log('lock', 'stable=$isStableScan vision=$fromVision force=$force');
 
       stopwatchTotal.stop();
       if (mounted) {
@@ -565,19 +628,62 @@ class _ScannerScreenState extends State<ScannerScreen>
         _pendingKey = normalizeCardName(cardName);
         _hint.value =
             'Locked: $cardName${collectorNum == null ? '' : ' · $collectorNum'}';
+        _log('lookup', '$cardName $collectorNum');
         await onCardScanned(
           scanResult,
           visualFingerprint: _lastCatalogFingerprint,
         );
         // Lookup, download or the duplicate dialog may have taken a while with the card still in view.
         _lastSeenCommitted = DateTime.now();
+        _log(
+          'lookup-done',
+          'batch=${_batchItems.fold<int>(0, (s, i) => s + i.quantity)}',
+        );
       }
     } catch (e) {
       // A single bad frame (e.g. an ML Kit conversion hiccup) must not take over
       // the live hint banner; the next frame usually succeeds on its own.
-      debugPrint('Scanner processing error: $e');
+      _log('error', e);
     } finally {
       _isBusy = false;
+    }
+  }
+
+  // Manual capture: run one high-quality frame through the same pipeline, bypassing
+  // the sharpness gate and stability window. The stream keeps running between taps.
+  Future<void> _captureStill() async {
+    if (_controller == null || !_controller!.value.isInitialized) return;
+    if (_isBusy) return;
+    _hint.value = 'Capturing…';
+    try {
+      final taken = await _controller!.takePicture();
+      final bytes = await taken.readAsBytes();
+      final decoded = img.decodeImage(bytes);
+      if (decoded == null) return;
+      final rotated = _controller!.description.sensorOrientation == 90
+          ? img.copyRotate(decoded, angle: 90)
+          : decoded;
+      final w = rotated.width, h = rotated.height;
+      final rgb = Uint8List(w * h * 3);
+      final px = rotated.toUint8List();
+      for (var i = 0; i < w * h; i++) {
+        rgb[i * 3] = px[i * 4];
+        rgb[i * 3 + 1] = px[i * 4 + 1];
+        rgb[i * 3 + 2] = px[i * 4 + 2];
+      }
+      final cameraImage = CameraImage.fromPlatformInterface(
+        CameraImageData(
+          format: const CameraImageFormat(ImageFormatGroup.jpeg, raw: 256),
+          planes: [
+            CameraImagePlane(bytes: rgb, bytesPerRow: w * 3, bytesPerPixel: 3),
+          ],
+          width: w,
+          height: h,
+        ),
+      );
+      await _processCameraImage(cameraImage, force: true);
+    } catch (e) {
+      _log('capture-error', e);
     }
   }
 
@@ -632,6 +738,15 @@ class _ScannerScreenState extends State<ScannerScreen>
     CardTextParserResult parsed,
     List<CardCatalogMatch> matches,
   ) {
+    if (!parsed.isValid && parsed.collectorNumber == null) {
+      return 'Scanning… hold the card steady';
+    }
+    if (!parsed.isValid) {
+      return 'Number ${parsed.collectorNumber} read — name hidden by glare, tilt the card';
+    }
+    if (parsed.collectorNumber == null) {
+      return '${parsed.name} — number unreadable, tilt the card if there is glare';
+    }
     final detected = parsed.isValid
         ? '${parsed.name}${parsed.collectorNumber == null ? '' : ' · ${parsed.collectorNumber}'}'
         : null;
@@ -2018,6 +2133,67 @@ class _ScannerScreenState extends State<ScannerScreen>
                 ),
               ),
             ),
+
+          // Live scan state: visible while frames are being evaluated, so a stall is obvious.
+          Positioned(
+            bottom: 118,
+            left: 0,
+            right: 0,
+            child: Center(
+              child: ValueListenableBuilder<String?>(
+                valueListenable: _hint,
+                builder: (_, v, _) =>
+                    v != null &&
+                        v.startsWith('Scanning') &&
+                        _lastRecognizedToastCard == null
+                    ? const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Color(0xFFEAB308),
+                            ),
+                          ),
+                          SizedBox(width: 8),
+                          Text(
+                            'Scanning…',
+                            style: TextStyle(
+                              color: Colors.white70,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ],
+                      )
+                    : const SizedBox.shrink(),
+              ),
+            ),
+          ),
+
+          // Manual capture fallback: same pipeline, single frame, no stability wait.
+          Positioned(
+            bottom: 112,
+            right: 20,
+            child: GestureDetector(
+              onTap: _captureStill,
+              child: Container(
+                width: 56,
+                height: 56,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: const Color(0xFFEAB308),
+                  border: Border.all(color: Colors.white, width: 2),
+                ),
+                child: const Icon(
+                  Icons.camera_alt,
+                  color: Colors.black,
+                  size: 26,
+                ),
+              ),
+            ),
+          ),
 
           // Bottom Batch Session Bar
           Positioned(

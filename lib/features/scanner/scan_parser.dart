@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart';
 
 class StageLatencyMetrics {
@@ -15,12 +16,17 @@ class StageLatencyMetrics {
   });
 
   @override
-  String toString() => 'Latency [Sharpness: ${sharpnessCheckMs}ms | OCR: ${ocrMs}ms | VisionAPI: ${visionApiMs}ms | Total: ${totalMs}ms]';
+  String toString() =>
+      'Latency [Sharpness: ${sharpnessCheckMs}ms | OCR: ${ocrMs}ms | VisionAPI: ${visionApiMs}ms | Total: ${totalMs}ms]';
 }
 
 class ImageSharpnessEvaluator {
   /// Computes a fast Laplacian variance or edge gradient score from Y plane bytes.
-  static double computeLaplacianVariance(Uint8List yBytes, int width, int height) {
+  static double computeLaplacianVariance(
+    Uint8List yBytes,
+    int width,
+    int height,
+  ) {
     if (yBytes.isEmpty || width <= 2 || height <= 2) return 0.0;
 
     double sum = 0.0;
@@ -38,7 +44,9 @@ class ImageSharpnessEvaluator {
         final left = yBytes[idx - 1];
         final right = yBytes[idx + 1];
 
-        final laplacian = (4 * center - top - bottom - left - right).abs().toDouble();
+        final laplacian = (4 * center - top - bottom - left - right)
+            .abs()
+            .toDouble();
         sum += laplacian;
         sumSq += laplacian * laplacian;
         count++;
@@ -114,13 +122,16 @@ class CardCandidate {
       }
     }
 
-    final rawLocalId = map['localId']?.toString() ?? map['id']?.toString().split('-').last;
+    final rawLocalId =
+        map['localId']?.toString() ?? map['id']?.toString().split('-').last;
 
     return CardCandidate(
       id: map['id']?.toString() ?? '',
       name: map['name']?.toString() ?? '',
       localId: rawLocalId,
-      hp: map['hp'] is int ? map['hp'] : int.tryParse(map['hp']?.toString() ?? ''),
+      hp: map['hp'] is int
+          ? map['hp']
+          : int.tryParse(map['hp']?.toString() ?? ''),
       abilities: abs,
       attacks: atts,
       rawData: map,
@@ -130,7 +141,11 @@ class CardCandidate {
 
 String? normalizeCardNumber(String? raw) {
   if (raw == null || raw.trim().isEmpty) return null;
-  final left = raw.toUpperCase().split('/').first.replaceAll(RegExp(r'[\s-]'), '');
+  final left = raw
+      .toUpperCase()
+      .split('/')
+      .first
+      .replaceAll(RegExp(r'[\s-]'), '');
   final match = RegExp(r'^([A-Z]*)0*([0-9]+[A-Z]?)$').firstMatch(left);
   if (match == null) return left;
   return '${match.group(1)}${match.group(2)}';
@@ -142,20 +157,23 @@ bool cardNumbersMatch(String a, String b) {
   if (a == b) return true;
   final pa = RegExp(r'^[A-Z]*').stringMatch(a)!;
   final pb = RegExp(r'^[A-Z]*').stringMatch(b)!;
-  return (pa.isEmpty || pb.isEmpty) && a.substring(pa.length) == b.substring(pb.length);
+  return (pa.isEmpty || pb.isEmpty) &&
+      a.substring(pa.length) == b.substring(pb.length);
 }
 
 CardCandidate? findBestCardMatch(
-    List<CardCandidate> candidates, {
-      String? scannedName,
-      required String? scannedNumber,
-      required int? scannedHp,
-      required List<String> scannedAbilitiesOrAttacks,
-    }) {
+  List<CardCandidate> candidates, {
+  String? scannedName,
+  required String? scannedNumber,
+  required int? scannedHp,
+  required List<String> scannedAbilitiesOrAttacks,
+}) {
   if (candidates.isEmpty) return null;
 
   final normScanNum = normalizeCardNumber(scannedNumber);
-  final normMoves = scannedAbilitiesOrAttacks.map((s) => s.toLowerCase().trim()).toSet();
+  final normMoves = scannedAbilitiesOrAttacks
+      .map((s) => s.toLowerCase().trim())
+      .toSet();
   final normScanName = normalizeCardName(scannedName);
 
   CardCandidate? best;
@@ -171,14 +189,17 @@ CardCandidate? findBestCardMatch(
 
     final normCardNum = normalizeCardNumber(card.localId);
     final hasScanNum = normScanNum != null && normScanNum.isNotEmpty;
-    if (hasScanNum && (normCardNum == null || !cardNumbersMatch(normCardNum, normScanNum))) {
+    if (hasScanNum &&
+        (normCardNum == null || !cardNumbersMatch(normCardNum, normScanNum))) {
       continue;
     }
 
     int score = 0;
 
     if (hasScanNum) {
-      score += normCardNum == normScanNum ? 100 : 90; // exact prefix beats prefix-less
+      score += normCardNum == normScanNum
+          ? 100
+          : 90; // exact prefix beats prefix-less
     }
 
     final cardMoveNames = {
@@ -204,7 +225,8 @@ CardCandidate? findBestCardMatch(
   if (best == null || bestCount != 1) return null;
 
   final bestNum = normalizeCardNumber(best.localId);
-  final hasExactNumber = normScanNum != null &&
+  final hasExactNumber =
+      normScanNum != null &&
       normScanNum.isNotEmpty &&
       bestNum != null &&
       cardNumbersMatch(bestNum, normScanNum);
@@ -212,23 +234,27 @@ CardCandidate? findBestCardMatch(
     ...best.abilities.map((a) => a.toLowerCase().trim()),
     ...best.attacks.map((a) => a.toLowerCase().trim()),
   };
-  final hasMoveEvidence = normMoves.isNotEmpty && bestMoves.intersection(normMoves).isNotEmpty;
+  final hasMoveEvidence =
+      normMoves.isNotEmpty && bestMoves.intersection(normMoves).isNotEmpty;
   // Fuzzy (typo-tolerant) name hits need a number or move to back them up.
-  final hasUniqueNameEvidence = normScanName != null &&
+  final hasUniqueNameEvidence =
+      normScanName != null &&
       matchingNameCount == 1 &&
       normalizeCardName(best.name) == normScanName;
 
-  return hasExactNumber || hasMoveEvidence || hasUniqueNameEvidence ? best : null;
+  return hasExactNumber || hasMoveEvidence || hasUniqueNameEvidence
+      ? best
+      : null;
 }
 
 /// TCGdex list results carry no attacks/HP; once full details are fetched, keep only the
 /// candidates that agree best with the attack/ability names and HP read from the card.
 /// Returns [detailed] unchanged when nothing agrees, so the caller can still ask the user.
 List<CardCandidate> narrowByDetails(
-    List<CardCandidate> detailed, {
-      int? scannedHp,
-      required List<String> scannedMoves,
-    }) {
+  List<CardCandidate> detailed, {
+  int? scannedHp,
+  required List<String> scannedMoves,
+}) {
   if (detailed.length < 2) return detailed;
   int scoreOf(CardCandidate c) {
     var s = 0;
@@ -251,10 +277,7 @@ List<CardCandidate> narrowByDetails(
 
 String? normalizeCardName(String? name) {
   if (name == null || name.trim().isEmpty) return null;
-  return name
-      .toLowerCase()
-      .replaceAll(RegExp(r"[^a-zA-ZÀ-ÿ0-9]"), '')
-      .trim();
+  return name.toLowerCase().replaceAll(RegExp(r"[^a-zA-ZÀ-ÿ0-9]"), '').trim();
 }
 
 int editDistance(String a, String b) {
@@ -281,7 +304,17 @@ bool namesMatch(String? a, String? b) {
   return editDistance(x, y) <= (math.min(x.length, y.length) > 10 ? 2 : 1);
 }
 
-const _regionalPrefixes = {'alolan', 'galarian', 'hisuisan', 'hisuian', 'paldean', 'radiant', 'shiny', 'mega', 'm'};
+const _regionalPrefixes = {
+  'alolan',
+  'galarian',
+  'hisuisan',
+  'hisuian',
+  'paldean',
+  'radiant',
+  'shiny',
+  'mega',
+  'm',
+};
 
 bool isRegionalPrefixOnly(String name) {
   final norm = normalizeCardName(name);
@@ -291,13 +324,25 @@ bool isRegionalPrefixOnly(String name) {
 
 bool isSuffixOnly(String text) {
   final cleaned = text.trim().toUpperCase().replaceAll('-', '');
-  return const {'VMAX', 'VSTAR', 'VUNION', 'EX', 'GX', 'V', 'BREAK', 'TAG TEAM'}.contains(cleaned);
+  return const {
+    'VMAX',
+    'VSTAR',
+    'VUNION',
+    'EX',
+    'GX',
+    'V',
+    'BREAK',
+    'TAG TEAM',
+  }.contains(cleaned);
 }
 
 /// Alternate spellings to query when the printed name is not in TCGdex as-is.
 List<String> nameVariants(String name) {
   final noPrefix = name.replaceFirst(
-    RegExp(r'^(Alolan|Galarian|Hisuian|Paldean|Radiant|Shiny|Mega|M)\s+', caseSensitive: false),
+    RegExp(
+      r'^(Alolan|Galarian|Hisuian|Paldean|Radiant|Shiny|Mega|M)\s+',
+      caseSensitive: false,
+    ),
     '',
   );
   final noSuffix = name.replaceFirst(
@@ -340,14 +385,25 @@ class ScanResult {
     this.confidence = 0.95,
   });
 
-  static String generateUid(String name, String? collectorNumber, int? hp, List<String> attacks) {
+  static String generateUid(
+    String name,
+    String? collectorNumber,
+    int? hp,
+    List<String> attacks,
+  ) {
     final cleanName = name.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '-');
     if (collectorNumber != null && collectorNumber.isNotEmpty) {
-      final cleanNum = collectorNumber.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '-');
+      final cleanNum = collectorNumber.toLowerCase().replaceAll(
+        RegExp(r'[^a-z0-9]'),
+        '-',
+      );
       return '${cleanName}_$cleanNum';
     }
     if (hp != null && attacks.isNotEmpty) {
-      final cleanAttack = attacks.first.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '-');
+      final cleanAttack = attacks.first.toLowerCase().replaceAll(
+        RegExp(r'[^a-z0-9]'),
+        '-',
+      );
       return '${cleanName}_${hp}_$cleanAttack';
     }
     return cleanName;
@@ -365,22 +421,28 @@ class CardTextParserResult {
     this.rawLines = const [],
   });
 
-  bool get isValid => name != null && name!.isNotEmpty && !isRegionalPrefixOnly(name!);
+  bool get isValid =>
+      name != null && name!.isNotEmpty && !isRegionalPrefixOnly(name!);
 
-  String get key => '${name?.toLowerCase().trim() ?? ''}|${collectorNumber?.toLowerCase().trim() ?? ''}';
+  String get key =>
+      '${name?.toLowerCase().trim() ?? ''}|${collectorNumber?.toLowerCase().trim() ?? ''}';
 }
 
 class CardTextParser {
   /// Printed set/promo prefixes that may stand in front of a number (SWSH123, SVP 001, GG04, TG12).
   /// Longest first so SVP/SWSH win over SV/SM; no generic letters, or "Gnaw 10" would read as a number.
-  static const _setPrefixes = 'SWSH|SVP|HGSS|SMP|XYP|BWP|SV|SM|XY|BW|DP|NP|SL|TG|GG|RC';
+  static const _setPrefixes =
+      'SWSH|SVP|HGSS|SMP|XYP|BWP|SV|SM|XY|BW|DP|NP|SL|TG|GG|RC';
 
   static final RegExp collectorNumberRegex = RegExp(
     '\\b([A-Z]{0,4}\\s*\\d{1,4}\\s*/\\s*[A-Z]{0,4}\\s*\\d{1,4}|(?:$_setPrefixes|H)[\\s-]*\\d{1,4})\\b',
     caseSensitive: false,
   );
 
-  static final RegExp hpRegex = RegExp(r'\b(?:HP\s*(\d{2,3})|(\d{2,3})\s*HP)\b', caseSensitive: false);
+  static final RegExp hpRegex = RegExp(
+    r'\b(?:HP\s*(\d{2,3})|(\d{2,3})\s*HP)\b',
+    caseSensitive: false,
+  );
 
   static final List<String> noiseKeywords = [
     'evolves from',
@@ -413,43 +475,59 @@ class CardTextParser {
       '(?<!\\S)((?:$_setPrefixes)?\\d{1,4})\\s*/\\s*((?:$_setPrefixes)?\\d{1,4})(?![\\dOol])',
       caseSensitive: false,
     ).firstMatch(raw);
-    if (direct != null) return '${direct.group(1)}/${direct.group(2)}'.toUpperCase();
+    if (direct != null)
+      return '${direct.group(1)}/${direct.group(2)}'.toUpperCase();
 
     var cleaned = raw.trim();
 
     // Strip regulation mark or OCR noise prefix (e.g. E, D, F, G, I, MW, M, MM, W) before numbers or set codes
     cleaned = cleaned.replaceFirst(
-      RegExp('^(?:[A-G]|I|MW|MM|M|W)\\s*(?=[oO0-9]|$_setPrefixes)', caseSensitive: false),
+      RegExp(
+        '^(?:[A-G]|I|MW|MM|M|W)\\s*(?=[oO0-9]|$_setPrefixes)',
+        caseSensitive: false,
+      ),
       '',
     );
 
     // Convert OCR 'o' or 'O' to '0' when adjacent to digits or slashes
     cleaned = cleaned.replaceAllMapped(
       RegExp(r'([oO]+(?=\d)|(?<=\d)[oO]+|(?<=/)[oO]+|([oO]+(?=/)))'),
-          (m) => '0' * m.group(0)!.length,
+      (m) => '0' * m.group(0)!.length,
     );
 
     // Fix OCR 'l' or 'I' after set prefix or inside digits (e.g. sVI17 -> sV117)
     cleaned = cleaned.replaceAllMapped(
-      RegExp(r'(?<=[A-Za-z0-9])[lI](?=\d)|(?<=\d)l(?![A-Za-z])'), // also a trailing "SVP00l"
-          (_) => '1',
+      RegExp(
+        r'(?<=[A-Za-z0-9])[lI](?=\d)|(?<=\d)l(?![A-Za-z])',
+      ), // also a trailing "SVP00l"
+      (_) => '1',
     );
 
     // Remove spaces within digit sequences around slash (e.g. "1 63" -> "163")
     cleaned = cleaned.replaceAllMapped(
       RegExp(r'(?<=\d|\b[oO0-9]+)\s+(?=\d)'),
-          (_) => '',
+      (_) => '',
     );
 
     final match = collectorNumberRegex.firstMatch(cleaned);
     if (match != null) {
-      var sanitized = match.group(0)!.replaceAll(RegExp(r'[\s-]'), '').toUpperCase();
+      var sanitized = match
+          .group(0)!
+          .replaceAll(RegExp(r'[\s-]'), '')
+          .toUpperCase();
       sanitized = sanitized.replaceFirst(RegExp(r'^SV[IL](?=\d)'), 'SV1');
-      sanitized = sanitized.replaceFirst(RegExp(r'^[A-GI](?=\d{3,4}/\d{3,4})'), '');
-      debugPrint('OCR Sanitizer -> Raw: "$raw" | Sanitized Collector No: "$sanitized"');
+      sanitized = sanitized.replaceFirst(
+        RegExp(r'^[A-GI](?=\d{3,4}/\d{3,4})'),
+        '',
+      );
+      debugPrint(
+        'OCR Sanitizer -> Raw: "$raw" | Sanitized Collector No: "$sanitized"',
+      );
       return sanitized;
     }
-    debugPrint('OCR Sanitizer -> Raw: "$raw" | Sanitized Collector No: null (Rejected as noise)');
+    debugPrint(
+      'OCR Sanitizer -> Raw: "$raw" | Sanitized Collector No: null (Rejected as noise)',
+    );
     return null;
   }
 
@@ -497,15 +575,30 @@ class CardTextParser {
 
   /// True when the name already ends with [suffix] (a repaired "VMAX" must not get a second one).
   static bool _endsWithSuffix(String name, String suffix) =>
-      name.split(' ').last.toUpperCase().replaceAll('-', '') == suffix.toUpperCase().replaceAll('-', '');
+      name.split(' ').last.toUpperCase().replaceAll('-', '') ==
+      suffix.toUpperCase().replaceAll('-', '');
 
   static String? cleanName(String text) {
     var s = text;
-    s = s.replaceAll(RegExp(r'\b(Basic|Stage\s*[0-9A-Za-z]*|RESTORED)\b', caseSensitive: false), '');
-    s = s.replaceAll(RegExp(r'\b(\d+\s*HP|HP\s*\d*)\b', caseSensitive: false), '');
+    s = s.replaceAll(
+      RegExp(
+        r'\b(Basic|Stage\s*[0-9A-Za-z]*|RESTORED)\b',
+        caseSensitive: false,
+      ),
+      '',
+    );
+    s = s.replaceAll(
+      RegExp(r'\b(\d+\s*HP|HP\s*\d*)\b', caseSensitive: false),
+      '',
+    );
     s = s.replaceAll(RegExp(r"[^a-zA-ZÀ-ÿ0-9\s\-.'vVxXgG]"), '');
-    s = s.replaceAll(RegExp(r'\s+\d+$'), '').trim(); // stray HP digits; "Porygon2" has no space so survives
-    s = s.replaceAll(RegExp(r"^[\-.'\s]+|[\-'\s]+$|\s\.+$"), ''); // glare specks around the name
+    s = s
+        .replaceAll(RegExp(r'\s+\d+$'), '')
+        .trim(); // stray HP digits; "Porygon2" has no space so survives
+    s = s.replaceAll(
+      RegExp(r"^[\-.'\s]+|[\-'\s]+$|\s\.+$"),
+      '',
+    ); // glare specks around the name
     s = repairOcrName(s);
     if (s.isEmpty) return null;
     return s;
@@ -522,14 +615,32 @@ String repairOcrName(String name) {
   // Damaged VMAX token: "Charizard VaX" -> "Charizard VMAX" (V, one or two junk letters, X).
   s = s.replaceFirst(RegExp(r'(?<=\s)V[A-Za-z]{1,2}X$'), 'VMAX');
   // Glued suffix, V possibly misread as W, any case: "CentiskorchWMAX", "Mewtwovmax" -> "... VMAX".
-  s = s.replaceAllMapped(RegExp(r'(?<=[a-z])[VvWw]\s?(MAX|max|Max|STAR|star|Star)\b'), (m) => ' V${m[1]!.toUpperCase()}');
+  s = s.replaceAllMapped(
+    RegExp(r'(?<=[a-z])[VvWw]\s?(MAX|max|Max|STAR|star|Star)\b'),
+    (m) => ' V${m[1]!.toUpperCase()}',
+  );
   // Standalone or split: "WMAX", "V MAX", "Vmax", "V STAR" -> "VMAX" / "VSTAR".
-  s = s.replaceAllMapped(RegExp(r'\b[VvWw]\s?(MAX|max|Max|STAR|star|Star)\b'), (m) => 'V${m[1]!.toUpperCase()}');
-  s = s.replaceAllMapped(RegExp(r'(?<=[a-z])-(?=V(?:MAX|STAR)\b)'), (_) => ' '); // "Mewtwo-VMAX"
-  s = s.replaceAll(RegExp(r'(?<=[a-z])V[\s-]?UNION\b'), ' V-UNION'); // "ZacianV-UNION"
-  s = s.replaceAll(RegExp(r'\bV[\s-]?UNION\b', caseSensitive: false), 'V-UNION');
+  s = s.replaceAllMapped(
+    RegExp(r'\b[VvWw]\s?(MAX|max|Max|STAR|star|Star)\b'),
+    (m) => 'V${m[1]!.toUpperCase()}',
+  );
+  s = s.replaceAllMapped(
+    RegExp(r'(?<=[a-z])-(?=V(?:MAX|STAR)\b)'),
+    (_) => ' ',
+  ); // "Mewtwo-VMAX"
+  s = s.replaceAll(
+    RegExp(r'(?<=[a-z])V[\s-]?UNION\b'),
+    ' V-UNION',
+  ); // "ZacianV-UNION"
+  s = s.replaceAll(
+    RegExp(r'\bV[\s-]?UNION\b', caseSensitive: false),
+    'V-UNION',
+  );
   // Glued GX / EX / V / BREAK ("PikachuGX", "ZacianV", "GreninjaBREAK"); the hyphenated form "Mewtwo-EX" is left alone.
-  s = s.replaceAllMapped(RegExp(r'(?<=[a-z])(GX|EX|V|BREAK)\b'), (m) => ' ${m[1]}');
+  s = s.replaceAllMapped(
+    RegExp(r'(?<=[a-z])(GX|EX|V|BREAK)\b'),
+    (m) => ' ${m[1]}',
+  );
   // Glued lowercase "ex" only after a long lowercase run, so real names are not cut ("Charizardex").
   s = s.replaceAllMapped(RegExp(r'(?<=[a-z]{4})ex\b'), (_) => ' ex');
   // Wrong case: "Ex" -> "ex" (modern suffix), "gx"/"Gx" -> "GX", "Break" -> "BREAK".
@@ -546,19 +657,21 @@ String repairOcrName(String name) {
 /// True when some OCR token is (nearly) the longest word of [name], so a vision read
 /// of that name is backed by what the on-device OCR actually saw on the card.
 bool ocrMentionsName(String name, List<String> lines) {
-  final words = name
-      .split(RegExp(r'\s+'))
-      .map((w) => normalizeCardName(w) ?? '')
-      .where((w) => w.length >= 4)
-      .toList()
-    ..sort((a, b) => b.length.compareTo(a.length));
+  final words =
+      name
+          .split(RegExp(r'\s+'))
+          .map((w) => normalizeCardName(w) ?? '')
+          .where((w) => w.length >= 4)
+          .toList()
+        ..sort((a, b) => b.length.compareTo(a.length));
   if (words.isEmpty) return false;
   final target = words.first;
   final allowed = target.length > 7 ? 2 : 1;
   for (final line in lines) {
     for (final token in line.split(RegExp(r'\s+'))) {
       final t = normalizeCardName(token);
-      if (t != null && t.length >= 4 && editDistance(t, target) <= allowed) return true;
+      if (t != null && t.length >= 4 && editDistance(t, target) <= allowed)
+        return true;
     }
   }
   return false;
@@ -584,14 +697,30 @@ bool visionReadIsTrusted({
 }
 
 class ScanLockDetector {
-  final List<CardTextParserResult?> _recent = []; // null = frame without a valid name
+  final List<CardTextParserResult?> _recent =
+      []; // null = frame without a valid name
+
+  static const int lockThreshold = 2;
 
   bool processFrame(CardTextParserResult result) {
     _recent.add(result.isValid ? result : null);
-    if (_recent.length > 5) _recent.removeAt(0);
+    if (_recent.length > 3) _recent.removeAt(0);
 
     final key = result.isValid ? normalizeCardName(result.name) : null;
-    return key != null && _sameCard(key).length >= 3;
+    if (key == null) return false;
+    if (_sameCard(key).length >= lockThreshold) return true;
+    // Glare garbles the name differently each frame, but the printed number is stable:
+    // lock on the number when the names are close enough to be the same card.
+    final num = normalizeCardNumber(result.collectorNumber);
+    if (num == null || num.isEmpty) return false;
+    final sameNumber = [
+      for (final r in _recent)
+        if (r != null &&
+            normalizeCardNumber(r.collectorNumber) == num &&
+            namesMatch(r.name, result.name))
+          r,
+    ];
+    return sameNumber.length >= lockThreshold;
   }
 
   /// Fields voted across the recent frames that show the newest frame's card, so one frame
@@ -603,11 +732,14 @@ class ScanLockDetector {
     final frames = _sameCard(key);
 
     // Number: vote on the normalized number, then keep the longest read of it (it may carry "/122").
-    final numKey = _mode(frames.map((r) => normalizeCardNumber(r.collectorNumber)));
+    final numKey = _mode(
+      frames.map((r) => normalizeCardNumber(r.collectorNumber)),
+    );
     String? number;
     for (final r in frames) {
       final raw = r.collectorNumber;
-      if (numKey == null || raw == null || normalizeCardNumber(raw) != numKey) continue;
+      if (numKey == null || raw == null || normalizeCardNumber(raw) != numKey)
+        continue;
       if (number == null || raw.length >= number.length) number = raw;
     }
 

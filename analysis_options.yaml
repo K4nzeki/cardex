@@ -4,6 +4,7 @@ analyzer:
   exclude:
     - build/**
     - android/**
+    - linux/**
   errors:
     deprecated_member_use: ignore
 
