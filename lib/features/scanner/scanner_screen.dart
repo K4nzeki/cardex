@@ -1587,70 +1587,89 @@ class _ScannerScreenState extends State<ScannerScreen>
     if (controller == null || image.planes.isEmpty) return null;
     final camera = controller.description;
 
-    // ML Kit only accepts the raw format the camera reported. Never guess:
-    // a mismatch is what surfaces as InputImageConverterError on Android.
-    final format = InputImageFormatValue.fromRawValue(image.format.raw);
-    if (format == null) {
+    // The app is locked to portrait (see main.dart), so the device term is 0
+    // and ML Kit rotation is the sensor orientation. CameraX streams are
+    // already display-rotated, so do NOT compensate again here — that is
+    // what scrambled OCR before.
+    final rotation = InputImageRotationValue.fromRawValue(
+      camera.sensorOrientation,
+    );
+    if (rotation == null) {
       debugPrint(
-        'Unsupported CameraImage format raw=${image.format.raw} — skipping frame',
+        'Unsupported sensor orientation ${camera.sensorOrientation} — skipping frame',
       );
       return null;
     }
 
-    if (Platform.isAndroid) {
-      // imageFormatGroup:nv21 delivers ONE packed plane (Y rows then VU rows).
-      // Anything else (e.g. a 3-plane YUV_420_888 stream) cannot be handed to
-      // ML Kit as-is, so skip the frame instead of failing it.
-      if (image.planes.length != 1 || format != InputImageFormat.nv21) {
+    final size = Size(image.width.toDouble(), image.height.toDouble());
+
+    if (!Platform.isAndroid) {
+      // iOS: one BGRA8888 plane, reported faithfully.
+      final format = InputImageFormatValue.fromRawValue(image.format.raw);
+      if (format == null) {
         debugPrint(
-          'Android frame is not single-plane NV21 '
-          '(planes=${image.planes.length}, format=$format) — skipping frame',
+          'Unsupported CameraImage format raw=${image.format.raw} — skipping frame',
         );
         return null;
       }
-    }
-
-    final deviceOrientation = _deviceOrientationDegrees();
-    if (deviceOrientation == null) return null;
-    final rotationDegrees = FrameConverter.compensatedRotationDegrees(
-      sensorOrientation: camera.sensorOrientation,
-      isFrontCamera: camera.lensDirection == CameraLensDirection.front,
-      deviceOrientationDegrees: deviceOrientation,
-    );
-    final rotation = rotationDegrees == null
-        ? null
-        : InputImageRotationValue.fromRawValue(rotationDegrees);
-    if (rotation == null) {
-      debugPrint(
-        'Unsupported sensor/device orientation '
-        '(sensor=${camera.sensorOrientation}, device=$deviceOrientation) — skipping frame',
+      return InputImage.fromBytes(
+        bytes: image.planes.first.bytes,
+        metadata: InputImageMetadata(
+          size: size,
+          rotation: rotation,
+          format: format,
+          bytesPerRow: image.planes.first.bytesPerRow,
+        ),
       );
-      return null;
     }
 
-    return InputImage.fromBytes(
-      bytes: image.planes.first.bytes,
-      metadata: InputImageMetadata(
-        size: Size(image.width.toDouble(), image.height.toDouble()),
-        rotation: rotation,
-        format: format,
-        bytesPerRow: image.planes.first.bytesPerRow,
-      ),
+    // Android: CameraX normally hands back ONE packed NV21 plane (raw 17,
+    // bytesPerRow == width). Some devices/canary paths still deliver the raw
+    // 3-plane YUV_420_888 stream — repack that to NV21 instead of dropping
+    // every frame (the old code concatenated the planes and mislabeled the
+    // buffer yuv_420_888, which ML Kit rejected).
+    if (image.planes.length == 1) {
+      return InputImage.fromBytes(
+        bytes: image.planes.first.bytes,
+        metadata: InputImageMetadata(
+          size: size,
+          rotation: rotation,
+          format: InputImageFormat.nv21,
+          bytesPerRow: image.planes.first.bytesPerRow,
+        ),
+      );
+    }
+    if (image.planes.length == 3) {
+      final packed = FrameConverter.yuv420ToNv21(
+        y: image.planes[0].bytes,
+        yStride: image.planes[0].bytesPerRow,
+        u: image.planes[1].bytes,
+        uStride: image.planes[1].bytesPerRow,
+        uPixelStride: image.planes[1].bytesPerPixel ?? 1,
+        v: image.planes[2].bytes,
+        vStride: image.planes[2].bytesPerRow,
+        vPixelStride: image.planes[2].bytesPerPixel ?? 1,
+        width: image.width,
+        height: image.height,
+      );
+      if (packed == null) {
+        debugPrint('YUV_420_888 frame too short to repack — skipping frame');
+        return null;
+      }
+      return InputImage.fromBytes(
+        bytes: packed,
+        metadata: InputImageMetadata(
+          size: size,
+          rotation: rotation,
+          format: InputImageFormat.nv21,
+          bytesPerRow: image.width,
+        ),
+      );
+    }
+    debugPrint(
+      'Android frame has ${image.planes.length} planes (expected 1 NV21 or 3 YUV) — skipping frame',
     );
-  }
-
-  /// Device tilt in degrees clockwise from upright, or null while unavailable.
-  ///
-  /// The app locks itself to portrait (see main.dart), so this is normally 0;
-  /// it stays front/back aware so rotation remains correct if that ever changes
-  /// or the platform reports a transient orientation.
-  int? _deviceOrientationDegrees() {
-    final orientation = MediaQuery.maybeOf(context)?.orientation;
-    if (orientation == null) return null;
-    return switch (orientation) {
-      Orientation.portrait => 0,
-      Orientation.landscape => 90,
-    };
+    return null;
   }
 
   @override

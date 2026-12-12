@@ -105,6 +105,90 @@ void main() {
     });
   });
 
+  group('FrameConverter.yuv420ToNv21', () {
+    test('packs planar Y/U/V into NV21 (VU interleaved)', () {
+      final nv21 = FrameConverter.yuv420ToNv21(
+        y: Uint8List.fromList([1, 2, 3, 4]),
+        yStride: 2,
+        u: Uint8List.fromList([200]),
+        uStride: 1,
+        uPixelStride: 1,
+        v: Uint8List.fromList([100]),
+        vStride: 1,
+        vPixelStride: 1,
+        width: 2,
+        height: 2,
+      );
+      expect(nv21, [1, 2, 3, 4, 100, 200]); // Y, then V,U
+    });
+
+    test('strips row padding and honours semi-planar pixelStride', () {
+      // Y: stride 4 (2 pad bytes/row). U/V: stride 4, pixelStride 2 (x, 0, x, 0)
+      final nv21 = FrameConverter.yuv420ToNv21(
+        y: Uint8List.fromList([1, 2, 9, 9, 3, 4, 9, 9]),
+        yStride: 4,
+        u: Uint8List.fromList([200, 8, 0, 0]),
+        uStride: 4,
+        uPixelStride: 2,
+        v: Uint8List.fromList([100, 8, 0, 0]),
+        vStride: 4,
+        vPixelStride: 2,
+        width: 2,
+        height: 2,
+      );
+      expect(nv21, [1, 2, 3, 4, 100, 200]);
+    });
+
+    test('handles odd dimensions (ceil chroma rows)', () {
+      final nv21 = FrameConverter.yuv420ToNv21(
+        y: Uint8List.fromList([1, 2, 3, 4, 5, 6]),
+        yStride: 3,
+        u: Uint8List.fromList([10, 20]),
+        uStride: 2,
+        uPixelStride: 1,
+        v: Uint8List.fromList([30, 40]),
+        vStride: 2,
+        vPixelStride: 1,
+        width: 3,
+        height: 2,
+      );
+      expect(nv21, [1, 2, 3, 4, 5, 6, 30, 10, 40, 20]);
+    });
+
+    test('returns null for short planes or bad pixelStride', () {
+      expect(
+        FrameConverter.yuv420ToNv21(
+          y: Uint8List.fromList([1, 2]),
+          yStride: 2,
+          u: Uint8List.fromList([200]),
+          uStride: 1,
+          uPixelStride: 1,
+          v: Uint8List.fromList([100]),
+          vStride: 1,
+          vPixelStride: 1,
+          width: 2,
+          height: 2,
+        ),
+        isNull,
+      );
+      expect(
+        FrameConverter.yuv420ToNv21(
+          y: Uint8List.fromList([1, 2, 3, 4]),
+          yStride: 2,
+          u: Uint8List.fromList([200]),
+          uStride: 1,
+          uPixelStride: 0,
+          v: Uint8List.fromList([100]),
+          vStride: 1,
+          vPixelStride: 1,
+          width: 2,
+          height: 2,
+        ),
+        isNull,
+      );
+    });
+  });
+
   group('FrameConverter.bgraToRgb', () {
     test('swaps B and R, drops alpha, skips row padding', () {
       // width 1, height 2, stride 8 (4 bytes padding)

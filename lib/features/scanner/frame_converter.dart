@@ -44,6 +44,49 @@ class FrameConverter {
     );
   }
 
+  /// Repacks a 3-plane YUV_420_888 frame into packed NV21 (what ML Kit accepts
+  /// via `InputImage.fromByteArray`): tightly packed Y rows followed by
+  /// interleaved VU rows, no row padding. Chroma samples are picked with each
+  /// plane's `pixelStride` (1 = planar, 2 = semi-planar). Returns null when a
+  /// plane is too short for the given dimensions.
+  static Uint8List? yuv420ToNv21({
+    required Uint8List y,
+    required int yStride,
+    required Uint8List u,
+    required int uStride,
+    required int uPixelStride,
+    required Uint8List v,
+    required int vStride,
+    required int vPixelStride,
+    required int width,
+    required int height,
+  }) {
+    if (uPixelStride < 1 || vPixelStride < 1) return null;
+    final chromaWidth = (width + 1) >> 1;
+    final chromaHeight = (height + 1) >> 1;
+    if (y.length < yStride * (height - 1) + width ||
+        u.length < uStride * (chromaHeight - 1) + (chromaWidth - 1) * uPixelStride + 1 ||
+        v.length < vStride * (chromaHeight - 1) + (chromaWidth - 1) * vPixelStride + 1) {
+      return null;
+    }
+    final out = Uint8List(width * height + 2 * chromaWidth * chromaHeight);
+    var pos = 0;
+    for (var row = 0; row < height; row++) {
+      final rowStart = row * yStride;
+      out.setRange(pos, pos + width, y, rowStart);
+      pos += width;
+    }
+    for (var row = 0; row < chromaHeight; row++) {
+      final uRow = u.sublist(row * uStride);
+      final vRow = v.sublist(row * vStride);
+      for (var col = 0; col < chromaWidth; col++) {
+        out[pos++] = vRow[col * vPixelStride];
+        out[pos++] = uRow[col * uPixelStride];
+      }
+    }
+    return out;
+  }
+
   /// Clockwise rotation (0/90/180/270) ML Kit needs for a camera frame.
   ///
   /// [sensorOrientation] is the angle the sensor is mounted at;
