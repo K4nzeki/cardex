@@ -534,7 +534,12 @@ bool visionReadIsTrusted({
   required bool repeatedRead,
 }) {
   if (!vision.isValid) return false;
-  if (ocr.isValid) return namesMatch(ocr.name, vision.name) || ocrMentionsName(vision.name!, lines);
+  if (ocr.isValid) {
+    final repaired = repairOcrName(ocr.name!);
+    return namesMatch(repaired, vision.name) ||
+        namesMatch(ocr.name, vision.name) ||
+        ocrMentionsName(vision.name!, lines);
+  }
   return repeatedRead || ocrMentionsName(vision.name!, lines);
 }
 
