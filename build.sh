@@ -3,6 +3,11 @@
 set -e
 cd "$(dirname "$0")"
 
+# Ensure OCR model assets exist or notify developer
+if [ ! -f "assets/models/ppocr_rec.onnx" ] || [ ! -f "assets/models/trocr/encoder_model.onnx" ]; then
+  echo "==> Warning: Neural OCR model files not found in assets/models/. Run tools/export_ocr_models.sh first if neural OCR is required."
+fi
+
 # Auto-bump version build number in pubspec.yaml
 CURRENT_VERSION_LINE=$(grep '^version:' pubspec.yaml)
 VERSION_STR=$(echo "$CURRENT_VERSION_LINE" | awk '{print $2}')
@@ -25,7 +30,8 @@ flutter pub get
 
 flutter build apk --release --dart-define=STORE=sideload \
   --dart-define=VISION_PROXY_URL="${VISION_PROXY_URL:-}" \
-  --dart-define=VISION_APP_TOKEN="${VISION_APP_TOKEN:-}"
+  --dart-define=VISION_APP_TOKEN="${VISION_APP_TOKEN:-}" \
+  --dart-define=NEURAL_OCR=true
 
 VERSION=$(grep '^version:' pubspec.yaml | awk '{print $2}' | cut -d'+' -f1)
 BUILD=$(grep '^version:' pubspec.yaml | awk '{print $2}' | cut -d'+' -f2)

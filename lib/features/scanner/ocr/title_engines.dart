@@ -149,7 +149,9 @@ class TrOcrEngine implements TitleOcrEngine {
         // logits [1][L][V]: only the last position matters.
         final logits = ((out.first!.value as List).first as List).last as List;
         final row = [for (final x in logits) (x as num).toDouble()];
-        out.forEach((o) => o?.release());
+        for (final o in out) {
+          o?.release();
+        }
 
         var best = 0;
         for (var i = 1; i < row.length; i++) {

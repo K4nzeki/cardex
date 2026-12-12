@@ -422,7 +422,7 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
     return null;
   }
 
-  // The Anthropic key lives ONLY on the proxy (see worker/). The app knows just the proxy URL and a
+  // The API key lives ONLY on the proxy (see worker/). The app knows just the proxy URL and a
   // low-value app token, so extracting them from the APK never exposes the real key.
   // Build with: flutter run --dart-define=VISION_PROXY_URL=https://... --dart-define=VISION_APP_TOKEN=...
   static const _visionUrl = String.fromEnvironment('VISION_PROXY_URL');
