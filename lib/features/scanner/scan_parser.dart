@@ -130,10 +130,19 @@ class CardCandidate {
 
 String? normalizeCardNumber(String? raw) {
   if (raw == null || raw.trim().isEmpty) return null;
-  final left = raw.toUpperCase().split('/').first.trim();
+  final left = raw.toUpperCase().split('/').first.replaceAll(RegExp(r'[\s-]'), '');
   final match = RegExp(r'^([A-Z]*)0*([0-9]+[A-Z]?)$').firstMatch(left);
   if (match == null) return left;
   return '${match.group(1)}${match.group(2)}';
+}
+
+/// Same normalized number, or same digits when only one side has a set/promo prefix:
+/// the print reads "SVP 001" while TCGdex stores that card as "001".
+bool cardNumbersMatch(String a, String b) {
+  if (a == b) return true;
+  final pa = RegExp(r'^[A-Z]*').stringMatch(a)!;
+  final pb = RegExp(r'^[A-Z]*').stringMatch(b)!;
+  return (pa.isEmpty || pb.isEmpty) && a.substring(pa.length) == b.substring(pb.length);
 }
 
 CardCandidate? findBestCardMatch(
@@ -161,14 +170,15 @@ CardCandidate? findBestCardMatch(
     matchingNameCount++;
 
     final normCardNum = normalizeCardNumber(card.localId);
-    if (normScanNum != null && normScanNum.isNotEmpty && normCardNum != normScanNum) {
+    final hasScanNum = normScanNum != null && normScanNum.isNotEmpty;
+    if (hasScanNum && (normCardNum == null || !cardNumbersMatch(normCardNum, normScanNum))) {
       continue;
     }
 
     int score = 0;
 
-    if (normScanNum != null && normScanNum.isNotEmpty) {
-      score += 100;
+    if (hasScanNum) {
+      score += normCardNum == normScanNum ? 100 : 90; // exact prefix beats prefix-less
     }
 
     final cardMoveNames = {
@@ -193,9 +203,11 @@ CardCandidate? findBestCardMatch(
 
   if (best == null || bestCount != 1) return null;
 
+  final bestNum = normalizeCardNumber(best.localId);
   final hasExactNumber = normScanNum != null &&
       normScanNum.isNotEmpty &&
-      normalizeCardNumber(best.localId) == normScanNum;
+      bestNum != null &&
+      cardNumbersMatch(bestNum, normScanNum);
   final bestMoves = {
     ...best.abilities.map((a) => a.toLowerCase().trim()),
     ...best.attacks.map((a) => a.toLowerCase().trim()),
@@ -276,7 +288,7 @@ List<String> nameVariants(String name) {
     '',
   );
   final noSuffix = noPrefix.replaceFirst(
-    RegExp(r'\s+(ex|GX|V|VMAX|VSTAR|BREAK)$', caseSensitive: false),
+    RegExp(r'[\s-]+(ex|GX|V|VMAX|VSTAR|V-UNION|BREAK)$', caseSensitive: false),
     '',
   );
   return {
@@ -345,8 +357,12 @@ class CardTextParserResult {
 }
 
 class CardTextParser {
+  /// Printed set/promo prefixes that may stand in front of a number (SWSH123, SVP 001, GG04, TG12).
+  /// Longest first so SVP/SWSH win over SV/SM; no generic letters, or "Gnaw 10" would read as a number.
+  static const _setPrefixes = 'SWSH|SVP|HGSS|SMP|XYP|BWP|SV|SM|XY|BW|DP|NP|SL|TG|GG|RC';
+
   static final RegExp collectorNumberRegex = RegExp(
-    r'\b([A-Z]{0,4}\s*\d{1,4}\s*/\s*[A-Z]{0,4}\s*\d{1,4}|(SWSH|SV|TG|GG|RC|SVP|SM|XY|BW|SL|H)\s*\d{1,4})\b',
+    '\\b([A-Z]{0,4}\\s*\\d{1,4}\\s*/\\s*[A-Z]{0,4}\\s*\\d{1,4}|(?:$_setPrefixes|H)[\\s-]*\\d{1,4})\\b',
     caseSensitive: false,
   );
 
@@ -378,8 +394,9 @@ class CardTextParser {
 
     // Clean read first (token must start clean, so damaged "o09"/"sVI17" still get repaired): the repair steps below can glue stray symbol digits onto the number
     // (e.g. "E 6 009/163" -> "6009/163").
+    // (?![\dOol]): a trailing misread 0/1 ("GG7O") must fall through to the repair path, not match "GG7".
     final direct = RegExp(
-      r'(?<!\S)((?:SV|TG|GG|SWSH|RC|SVP)?\d{1,4})\s*/\s*((?:SV|TG|GG|SWSH|RC)?\d{1,4})(?!\d)',
+      '(?<!\\S)((?:$_setPrefixes)?\\d{1,4})\\s*/\\s*((?:$_setPrefixes)?\\d{1,4})(?![\\dOol])',
       caseSensitive: false,
     ).firstMatch(raw);
     if (direct != null) return '${direct.group(1)}/${direct.group(2)}'.toUpperCase();
@@ -388,7 +405,7 @@ class CardTextParser {
 
     // Strip regulation mark or OCR noise prefix (e.g. E, D, F, G, I, MW, M, MM, W) before numbers or set codes
     cleaned = cleaned.replaceFirst(
-      RegExp(r'^(?:[A-G]|I|MW|MM|M|W)\s*(?=[oO0-9]|SV|SWSH|TG|GG|RC|SVP|SM|XY|BW|SL)', caseSensitive: false),
+      RegExp('^(?:[A-G]|I|MW|MM|M|W)\\s*(?=[oO0-9]|$_setPrefixes)', caseSensitive: false),
       '',
     );
 
@@ -400,7 +417,7 @@ class CardTextParser {
 
     // Fix OCR 'l' or 'I' after set prefix or inside digits (e.g. sVI17 -> sV117)
     cleaned = cleaned.replaceAllMapped(
-      RegExp(r'(?<=[A-Za-z0-9])[lI](?=\d)'),
+      RegExp(r'(?<=[A-Za-z0-9])[lI](?=\d)|(?<=\d)l(?![A-Za-z])'), // also a trailing "SVP00l"
           (_) => '1',
     );
 
@@ -412,7 +429,7 @@ class CardTextParser {
 
     final match = collectorNumberRegex.firstMatch(cleaned);
     if (match != null) {
-      var sanitized = match.group(0)!.replaceAll(' ', '').toUpperCase();
+      var sanitized = match.group(0)!.replaceAll(RegExp(r'[\s-]'), '').toUpperCase();
       sanitized = sanitized.replaceFirst(RegExp(r'^SV[IL](?=\d)'), 'SV1');
       sanitized = sanitized.replaceFirst(RegExp(r'^[A-GI](?=\d{3,4}/\d{3,4})'), '');
       debugPrint('OCR Sanitizer -> Raw: "$raw" | Sanitized Collector No: "$sanitized"');
@@ -484,6 +501,7 @@ class CardTextParser {
     s = s.replaceAll(RegExp(r'\b(\d+\s*HP|HP\s*\d*)\b', caseSensitive: false), '');
     s = s.replaceAll(RegExp(r"[^a-zA-ZÀ-ÿ0-9\s\-.'vVxXgG]"), '');
     s = s.replaceAll(RegExp(r'\s+\d+$'), '').trim(); // stray HP digits; "Porygon2" has no space so survives
+    s = s.replaceAll(RegExp(r"^[\-.'\s]+|[\-'\s]+$|\s\.+$"), ''); // glare specks around the name
     s = repairOcrName(s);
     if (s.isEmpty) return null;
     return s;
@@ -492,12 +510,26 @@ class CardTextParser {
 
 /// Repairs common foil/glare OCR damage in a card name so TCGdex can find it:
 /// "NAY CentiskorchWMAX" -> "Centiskorch VMAX" (junk caps prefix, V read as W, glued suffix).
+/// Also fixes VSTAR, V-UNION, GX, ex, BREAK and MEGA: glued, split ("V MAX"), or wrong-cased.
 String repairOcrName(String name) {
   var s = name;
-  // Glued suffix, with V possibly misread as W: "CentiskorchWMAX" -> "Centiskorch VMAX".
-  s = s.replaceAllMapped(RegExp(r'(?<=[a-z])[VW](MAX|STAR)\b'), (m) => ' V${m[1]}');
-  // Standalone misread: "WMAX" -> "VMAX".
-  s = s.replaceAllMapped(RegExp(r'\bW(MAX|STAR)\b'), (m) => 'V${m[1]}');
+  // Glued suffix, V possibly misread as W, any case: "CentiskorchWMAX", "Mewtwovmax" -> "... VMAX".
+  s = s.replaceAllMapped(RegExp(r'(?<=[a-z])[VvWw]\s?(MAX|max|Max|STAR|star|Star)\b'), (m) => ' V${m[1]!.toUpperCase()}');
+  // Standalone or split: "WMAX", "V MAX", "Vmax", "V STAR" -> "VMAX" / "VSTAR".
+  s = s.replaceAllMapped(RegExp(r'\b[VvWw]\s?(MAX|max|Max|STAR|star|Star)\b'), (m) => 'V${m[1]!.toUpperCase()}');
+  s = s.replaceAllMapped(RegExp(r'(?<=[a-z])-(?=V(?:MAX|STAR)\b)'), (_) => ' '); // "Mewtwo-VMAX"
+  s = s.replaceAll(RegExp(r'(?<=[a-z])V[\s-]?UNION\b'), ' V-UNION'); // "ZacianV-UNION"
+  s = s.replaceAll(RegExp(r'\bV[\s-]?UNION\b', caseSensitive: false), 'V-UNION');
+  // Glued GX / EX / V / BREAK ("PikachuGX", "ZacianV", "GreninjaBREAK"); the hyphenated form "Mewtwo-EX" is left alone.
+  s = s.replaceAllMapped(RegExp(r'(?<=[a-z])(GX|EX|V|BREAK)\b'), (m) => ' ${m[1]}');
+  // Glued lowercase "ex" only after a long lowercase run, so real names are not cut ("Charizardex").
+  s = s.replaceAllMapped(RegExp(r'(?<=[a-z]{4})ex\b'), (_) => ' ex');
+  // Wrong case: "Ex" -> "ex" (modern suffix), "gx"/"Gx" -> "GX", "Break" -> "BREAK".
+  s = s.replaceAll(RegExp(r'\bEx\b'), 'ex');
+  s = s.replaceAll(RegExp(r'\b(?:gx|Gx|gX)\b'), 'GX');
+  s = s.replaceAll(RegExp(r'(?<=\s)(?:Break|break)$'), 'BREAK');
+  // "MEGA Charizard X ex": keep MEGA as a word, not as junk caps.
+  s = s.replaceAllMapped(RegExp(r'\bMEGA(?=\s+[A-Z])'), (_) => 'Mega');
   // Stray all-caps junk in front of the real name (needs a Capitalised word after it).
   s = s.replaceFirst(RegExp(r'^(?:[A-Z]{2,4}\s+)+(?=[A-Z][a-z])'), '');
   return s.replaceAll(RegExp(r'\s+'), ' ').trim();

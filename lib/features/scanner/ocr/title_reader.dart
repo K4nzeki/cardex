@@ -87,8 +87,9 @@ class TitleReader {
       var frame = img.Image.fromBytes(width: w, height: h, bytes: rgb.buffer, numChannels: 3);
       if (sensorOrientation != 0) frame = img.copyRotate(frame, angle: sensorOrientation);
 
-      // Pad the box a little so glyph edges are not clipped.
-      final padX = box.width * 0.08, padY = box.height * 0.25;
+      // Pad generously: glare smears glyph edges and the V of VMAX/VSTAR sits at the box rim.
+      // Contrast stretching happens in ocr_codec (enhanceForOcr) so both engines get it.
+      final padX = box.width * 0.12, padY = box.height * 0.35;
       final x0 = math.max(0, (box.left - padX).floor());
       final y0 = math.max(0, (box.top - padY).floor());
       final x1 = math.min(frame.width, (box.right + padX).ceil());

@@ -1,0 +1,364 @@
+diff -ru -x .git /tmp/orig/cardex-master/lib/features/scanner/ocr/ocr_codec.dart cardex-master/lib/features/scanner/ocr/ocr_codec.dart
+--- /tmp/orig/cardex-master/lib/features/scanner/ocr/ocr_codec.dart	2026-12-12 04:50:59.000000000 +0000
++++ cardex-master/lib/features/scanner/ocr/ocr_codec.dart	2026-12-12 04:57:31.983313770 +0000
+@@ -67,11 +67,50 @@
+   return TitleRead(text, sum / n, engine);
+ }
+ 
++/// Stretches contrast between the 2nd and 98th luminance percentile and, for washed-out crops
++/// (foil/holo glare, mean > 170), darkens mid-tones with a gamma. Flat crops are returned untouched
++/// so noise is not amplified. Same LUT on R, G, B keeps the hue of rainbow foil.
++img.Image enhanceForOcr(img.Image src) {
++  final n = src.width * src.height;
++  if (n == 0) return src;
++  final hist = List<int>.filled(256, 0);
++  var sum = 0;
++  for (final p in src) {
++    final l = (0.299 * p.r + 0.587 * p.g + 0.114 * p.b).round().clamp(0, 255).toInt();
++    hist[l]++;
++    sum += l;
++  }
++  int percentile(double f) {
++    var acc = 0;
++    for (var i = 0; i < 256; i++) {
++      acc += hist[i];
++      if (acc >= n * f) return i;
++    }
++    return 255;
++  }
++
++  final lo = percentile(0.02), hi = percentile(0.98);
++  if (hi - lo < 24) return src;
++  final mean = sum / n;
++  final gamma = mean > 170 ? 1.0 + (mean - 170) / 85 : 1.0;
++  final lut = List<int>.generate(256, (v) {
++    final t = ((v - lo) / (hi - lo)).clamp(0.0, 1.0);
++    return (math.pow(t, gamma) * 255).round();
++  });
++  final out = src.clone();
++  for (final p in out) {
++    p.r = lut[p.r.toInt().clamp(0, 255).toInt()];
++    p.g = lut[p.g.toInt().clamp(0, 255).toInt()];
++    p.b = lut[p.b.toInt().clamp(0, 255).toInt()];
++  }
++  return out;
++}
++
+ /// PP-OCR rec input: CHW float32, height 48, width follows the aspect ratio (48..320), (x/255-0.5)/0.5.
+ ({Float32List data, int width}) paddleInput(img.Image crop) {
+   const h = 48;
+   final w = math.min(320, math.max(48, (h * crop.width / crop.height).ceil()));
+-  final resized = img.copyResize(crop, width: w, height: h, interpolation: img.Interpolation.linear);
++  final resized = enhanceForOcr(img.copyResize(crop, width: w, height: h, interpolation: img.Interpolation.linear));
+   final data = Float32List(3 * h * w);
+   final hw = h * w;
+   for (var y = 0; y < h; y++) {
+@@ -90,7 +129,7 @@
+ 
+ /// TrOCR input: 384x384 CHW float32, mean 0.5 / std 0.5.
+ Float32List trocrInput(img.Image crop, {int size = 384}) {
+-  final resized = img.copyResize(crop, width: size, height: size, interpolation: img.Interpolation.linear);
++  final resized = enhanceForOcr(img.copyResize(crop, width: size, height: size, interpolation: img.Interpolation.linear));
+   final hw = size * size;
+   final data = Float32List(3 * hw);
+   for (var y = 0; y < size; y++) {
+diff -ru -x .git /tmp/orig/cardex-master/lib/features/scanner/ocr/title_reader.dart cardex-master/lib/features/scanner/ocr/title_reader.dart
+--- /tmp/orig/cardex-master/lib/features/scanner/ocr/title_reader.dart	2026-12-12 04:50:59.000000000 +0000
++++ cardex-master/lib/features/scanner/ocr/title_reader.dart	2026-12-12 04:56:59.844203433 +0000
+@@ -87,8 +87,9 @@
+       var frame = img.Image.fromBytes(width: w, height: h, bytes: rgb.buffer, numChannels: 3);
+       if (sensorOrientation != 0) frame = img.copyRotate(frame, angle: sensorOrientation);
+ 
+-      // Pad the box a little so glyph edges are not clipped.
+-      final padX = box.width * 0.08, padY = box.height * 0.25;
++      // Pad generously: glare smears glyph edges and the V of VMAX/VSTAR sits at the box rim.
++      // Contrast stretching happens in ocr_codec (enhanceForOcr) so both engines get it.
++      final padX = box.width * 0.12, padY = box.height * 0.35;
+       final x0 = math.max(0, (box.left - padX).floor());
+       final y0 = math.max(0, (box.top - padY).floor());
+       final x1 = math.min(frame.width, (box.right + padX).ceil());
+diff -ru -x .git /tmp/orig/cardex-master/lib/features/scanner/scan_parser.dart cardex-master/lib/features/scanner/scan_parser.dart
+--- /tmp/orig/cardex-master/lib/features/scanner/scan_parser.dart	2026-12-12 04:50:59.000000000 +0000
++++ cardex-master/lib/features/scanner/scan_parser.dart	2026-12-12 04:56:41.437725075 +0000
+@@ -130,12 +130,21 @@
+ 
+ String? normalizeCardNumber(String? raw) {
+   if (raw == null || raw.trim().isEmpty) return null;
+-  final left = raw.toUpperCase().split('/').first.trim();
++  final left = raw.toUpperCase().split('/').first.replaceAll(RegExp(r'[\s-]'), '');
+   final match = RegExp(r'^([A-Z]*)0*([0-9]+[A-Z]?)$').firstMatch(left);
+   if (match == null) return left;
+   return '${match.group(1)}${match.group(2)}';
+ }
+ 
++/// Same normalized number, or same digits when only one side has a set/promo prefix:
++/// the print reads "SVP 001" while TCGdex stores that card as "001".
++bool cardNumbersMatch(String a, String b) {
++  if (a == b) return true;
++  final pa = RegExp(r'^[A-Z]*').stringMatch(a)!;
++  final pb = RegExp(r'^[A-Z]*').stringMatch(b)!;
++  return (pa.isEmpty || pb.isEmpty) && a.substring(pa.length) == b.substring(pb.length);
++}
++
+ CardCandidate? findBestCardMatch(
+     List<CardCandidate> candidates, {
+       String? scannedName,
+@@ -161,14 +170,15 @@
+     matchingNameCount++;
+ 
+     final normCardNum = normalizeCardNumber(card.localId);
+-    if (normScanNum != null && normScanNum.isNotEmpty && normCardNum != normScanNum) {
++    final hasScanNum = normScanNum != null && normScanNum.isNotEmpty;
++    if (hasScanNum && (normCardNum == null || !cardNumbersMatch(normCardNum, normScanNum))) {
+       continue;
+     }
+ 
+     int score = 0;
+ 
+-    if (normScanNum != null && normScanNum.isNotEmpty) {
+-      score += 100;
++    if (hasScanNum) {
++      score += normCardNum == normScanNum ? 100 : 90; // exact prefix beats prefix-less
+     }
+ 
+     final cardMoveNames = {
+@@ -193,9 +203,11 @@
+ 
+   if (best == null || bestCount != 1) return null;
+ 
++  final bestNum = normalizeCardNumber(best.localId);
+   final hasExactNumber = normScanNum != null &&
+       normScanNum.isNotEmpty &&
+-      normalizeCardNumber(best.localId) == normScanNum;
++      bestNum != null &&
++      cardNumbersMatch(bestNum, normScanNum);
+   final bestMoves = {
+     ...best.abilities.map((a) => a.toLowerCase().trim()),
+     ...best.attacks.map((a) => a.toLowerCase().trim()),
+@@ -276,7 +288,7 @@
+     '',
+   );
+   final noSuffix = noPrefix.replaceFirst(
+-    RegExp(r'\s+(ex|GX|V|VMAX|VSTAR|BREAK)$', caseSensitive: false),
++    RegExp(r'[\s-]+(ex|GX|V|VMAX|VSTAR|V-UNION|BREAK)$', caseSensitive: false),
+     '',
+   );
+   return {
+@@ -345,8 +357,12 @@
+ }
+ 
+ class CardTextParser {
++  /// Printed set/promo prefixes that may stand in front of a number (SWSH123, SVP 001, GG04, TG12).
++  /// Longest first so SVP/SWSH win over SV/SM; no generic letters, or "Gnaw 10" would read as a number.
++  static const _setPrefixes = 'SWSH|SVP|HGSS|SMP|XYP|BWP|SV|SM|XY|BW|DP|NP|SL|TG|GG|RC';
++
+   static final RegExp collectorNumberRegex = RegExp(
+-    r'\b([A-Z]{0,4}\s*\d{1,4}\s*/\s*[A-Z]{0,4}\s*\d{1,4}|(SWSH|SV|TG|GG|RC|SVP|SM|XY|BW|SL|H)\s*\d{1,4})\b',
++    '\\b([A-Z]{0,4}\\s*\\d{1,4}\\s*/\\s*[A-Z]{0,4}\\s*\\d{1,4}|(?:$_setPrefixes|H)[\\s-]*\\d{1,4})\\b',
+     caseSensitive: false,
+   );
+ 
+@@ -378,8 +394,9 @@
+ 
+     // Clean read first (token must start clean, so damaged "o09"/"sVI17" still get repaired): the repair steps below can glue stray symbol digits onto the number
+     // (e.g. "E 6 009/163" -> "6009/163").
++    // (?![\dOol]): a trailing misread 0/1 ("GG7O") must fall through to the repair path, not match "GG7".
+     final direct = RegExp(
+-      r'(?<!\S)((?:SV|TG|GG|SWSH|RC|SVP)?\d{1,4})\s*/\s*((?:SV|TG|GG|SWSH|RC)?\d{1,4})(?!\d)',
++      '(?<!\\S)((?:$_setPrefixes)?\\d{1,4})\\s*/\\s*((?:$_setPrefixes)?\\d{1,4})(?![\\dOol])',
+       caseSensitive: false,
+     ).firstMatch(raw);
+     if (direct != null) return '${direct.group(1)}/${direct.group(2)}'.toUpperCase();
+@@ -388,7 +405,7 @@
+ 
+     // Strip regulation mark or OCR noise prefix (e.g. E, D, F, G, I, MW, M, MM, W) before numbers or set codes
+     cleaned = cleaned.replaceFirst(
+-      RegExp(r'^(?:[A-G]|I|MW|MM|M|W)\s*(?=[oO0-9]|SV|SWSH|TG|GG|RC|SVP|SM|XY|BW|SL)', caseSensitive: false),
++      RegExp('^(?:[A-G]|I|MW|MM|M|W)\\s*(?=[oO0-9]|$_setPrefixes)', caseSensitive: false),
+       '',
+     );
+ 
+@@ -400,7 +417,7 @@
+ 
+     // Fix OCR 'l' or 'I' after set prefix or inside digits (e.g. sVI17 -> sV117)
+     cleaned = cleaned.replaceAllMapped(
+-      RegExp(r'(?<=[A-Za-z0-9])[lI](?=\d)'),
++      RegExp(r'(?<=[A-Za-z0-9])[lI](?=\d)|(?<=\d)l(?![A-Za-z])'), // also a trailing "SVP00l"
+           (_) => '1',
+     );
+ 
+@@ -412,7 +429,7 @@
+ 
+     final match = collectorNumberRegex.firstMatch(cleaned);
+     if (match != null) {
+-      var sanitized = match.group(0)!.replaceAll(' ', '').toUpperCase();
++      var sanitized = match.group(0)!.replaceAll(RegExp(r'[\s-]'), '').toUpperCase();
+       sanitized = sanitized.replaceFirst(RegExp(r'^SV[IL](?=\d)'), 'SV1');
+       sanitized = sanitized.replaceFirst(RegExp(r'^[A-GI](?=\d{3,4}/\d{3,4})'), '');
+       debugPrint('OCR Sanitizer -> Raw: "$raw" | Sanitized Collector No: "$sanitized"');
+@@ -484,6 +501,7 @@
+     s = s.replaceAll(RegExp(r'\b(\d+\s*HP|HP\s*\d*)\b', caseSensitive: false), '');
+     s = s.replaceAll(RegExp(r"[^a-zA-ZÀ-ÿ0-9\s\-.'vVxXgG]"), '');
+     s = s.replaceAll(RegExp(r'\s+\d+$'), '').trim(); // stray HP digits; "Porygon2" has no space so survives
++    s = s.replaceAll(RegExp(r"^[\-.'\s]+|[\-'\s]+$|\s\.+$"), ''); // glare specks around the name
+     s = repairOcrName(s);
+     if (s.isEmpty) return null;
+     return s;
+@@ -492,12 +510,26 @@
+ 
+ /// Repairs common foil/glare OCR damage in a card name so TCGdex can find it:
+ /// "NAY CentiskorchWMAX" -> "Centiskorch VMAX" (junk caps prefix, V read as W, glued suffix).
++/// Also fixes VSTAR, V-UNION, GX, ex, BREAK and MEGA: glued, split ("V MAX"), or wrong-cased.
+ String repairOcrName(String name) {
+   var s = name;
+-  // Glued suffix, with V possibly misread as W: "CentiskorchWMAX" -> "Centiskorch VMAX".
+-  s = s.replaceAllMapped(RegExp(r'(?<=[a-z])[VW](MAX|STAR)\b'), (m) => ' V${m[1]}');
+-  // Standalone misread: "WMAX" -> "VMAX".
+-  s = s.replaceAllMapped(RegExp(r'\bW(MAX|STAR)\b'), (m) => 'V${m[1]}');
++  // Glued suffix, V possibly misread as W, any case: "CentiskorchWMAX", "Mewtwovmax" -> "... VMAX".
++  s = s.replaceAllMapped(RegExp(r'(?<=[a-z])[VvWw]\s?(MAX|max|Max|STAR|star|Star)\b'), (m) => ' V${m[1]!.toUpperCase()}');
++  // Standalone or split: "WMAX", "V MAX", "Vmax", "V STAR" -> "VMAX" / "VSTAR".
++  s = s.replaceAllMapped(RegExp(r'\b[VvWw]\s?(MAX|max|Max|STAR|star|Star)\b'), (m) => 'V${m[1]!.toUpperCase()}');
++  s = s.replaceAllMapped(RegExp(r'(?<=[a-z])-(?=V(?:MAX|STAR)\b)'), (_) => ' '); // "Mewtwo-VMAX"
++  s = s.replaceAll(RegExp(r'(?<=[a-z])V[\s-]?UNION\b'), ' V-UNION'); // "ZacianV-UNION"
++  s = s.replaceAll(RegExp(r'\bV[\s-]?UNION\b', caseSensitive: false), 'V-UNION');
++  // Glued GX / EX / V / BREAK ("PikachuGX", "ZacianV", "GreninjaBREAK"); the hyphenated form "Mewtwo-EX" is left alone.
++  s = s.replaceAllMapped(RegExp(r'(?<=[a-z])(GX|EX|V|BREAK)\b'), (m) => ' ${m[1]}');
++  // Glued lowercase "ex" only after a long lowercase run, so real names are not cut ("Charizardex").
++  s = s.replaceAllMapped(RegExp(r'(?<=[a-z]{4})ex\b'), (_) => ' ex');
++  // Wrong case: "Ex" -> "ex" (modern suffix), "gx"/"Gx" -> "GX", "Break" -> "BREAK".
++  s = s.replaceAll(RegExp(r'\bEx\b'), 'ex');
++  s = s.replaceAll(RegExp(r'\b(?:gx|Gx|gX)\b'), 'GX');
++  s = s.replaceAll(RegExp(r'(?<=\s)(?:Break|break)$'), 'BREAK');
++  // "MEGA Charizard X ex": keep MEGA as a word, not as junk caps.
++  s = s.replaceAllMapped(RegExp(r'\bMEGA(?=\s+[A-Z])'), (_) => 'Mega');
+   // Stray all-caps junk in front of the real name (needs a Capitalised word after it).
+   s = s.replaceFirst(RegExp(r'^(?:[A-Z]{2,4}\s+)+(?=[A-Z][a-z])'), '');
+   return s.replaceAll(RegExp(r'\s+'), ' ').trim();
+diff -ru -x .git /tmp/orig/cardex-master/test/scan_parser_test.dart cardex-master/test/scan_parser_test.dart
+--- /tmp/orig/cardex-master/test/scan_parser_test.dart	2026-12-12 04:50:59.000000000 +0000
++++ cardex-master/test/scan_parser_test.dart	2026-12-12 04:56:59.847540441 +0000
+@@ -1,5 +1,6 @@
+ import 'dart:typed_data';
+ import 'package:flutter_test/flutter_test.dart';
++import 'package:image/image.dart' as img;
+ import 'package:cardex/features/scanner/scan_parser.dart';
+ import 'package:cardex/features/scanner/ocr/ocr_codec.dart';
+ 
+@@ -8,6 +9,7 @@
+   narrowByDetailsTests();
+   garbledNameTests();
+   neuralOcrCodecTests();
++  foilGlareTests();
+   group('CardTextParser Tests', () {
+     test('Parses collector number 025/102 and cleans Pikachu card name', () {
+       final lines = [
+@@ -437,3 +439,108 @@
+     });
+   });
+ }
++
++
++void foilGlareTests() {
++  group('letter collector numbers', () {
++    test('promo and set-prefixed numbers survive', () {
++      expect(CardTextParser.sanitizeCollectorNumber('SWSH123'), 'SWSH123');
++      expect(CardTextParser.sanitizeCollectorNumber('SWSH 123'), 'SWSH123');
++      expect(CardTextParser.sanitizeCollectorNumber('SVP001'), 'SVP001');
++      expect(CardTextParser.sanitizeCollectorNumber('G SVP 001'), 'SVP001');
++      expect(CardTextParser.sanitizeCollectorNumber('SV087/SV122'), 'SV087/SV122');
++      expect(CardTextParser.sanitizeCollectorNumber('GG04/GG70'), 'GG04/GG70');
++      expect(CardTextParser.sanitizeCollectorNumber('TG12/TG30'), 'TG12/TG30');
++      expect(CardTextParser.sanitizeCollectorNumber('SM01'), 'SM01');
++      expect(CardTextParser.sanitizeCollectorNumber('XY-45'), 'XY45');
++    });
++
++    test('glare misreads of 0/1 inside the number are repaired', () {
++      expect(CardTextParser.sanitizeCollectorNumber('GG04/GG7O'), 'GG04/GG70');
++      expect(CardTextParser.sanitizeCollectorNumber('TG1O/TG3O'), 'TG10/TG30');
++      expect(CardTextParser.sanitizeCollectorNumber('SVP00l'), 'SVP001');
++    });
++
++    test('attack lines are not mistaken for collector numbers', () {
++      final r = CardTextParser.parse(['Pikachu V', 'Gnaw 10', 'Spark 30', 'SWSH123']);
++      expect(r.collectorNumber, 'SWSH123');
++      expect(r.attacks, ['Gnaw', 'Spark']);
++    });
++
++    test('normalizeCardNumber keeps prefixes and ignores spaces', () {
++      expect(normalizeCardNumber('SWSH 123'), 'SWSH123');
++      expect(normalizeCardNumber('SVP001'), 'SVP1');
++      expect(normalizeCardNumber('TG12/TG30'), 'TG12');
++      expect(normalizeCardNumber('GG04/GG70'), 'GG4');
++    });
++
++    test('SVP print matches a prefix-less TCGdex localId, exact prefix still wins', () {
++      final promo = CardCandidate.fromMap({'id': 'svp-001', 'name': 'Pikachu', 'localId': '001'});
++      expect(
++        findBestCardMatch([promo], scannedName: 'Pikachu', scannedNumber: 'SVP001', scannedHp: null, scannedAbilitiesOrAttacks: []),
++        isNotNull,
++      );
++      final other = CardCandidate.fromMap({'id': 'x-svp001', 'name': 'Pikachu', 'localId': 'SVP001'});
++      final best = findBestCardMatch([promo, other],
++          scannedName: 'Pikachu', scannedNumber: 'SVP001', scannedHp: null, scannedAbilitiesOrAttacks: []);
++      expect(best?.id, 'x-svp001');
++      expect(cardNumbersMatch('SV87', '85'), isFalse);
++    });
++  });
++
++  group('glare-damaged suffix names', () {
++    test('VMAX / VSTAR / V-UNION variants', () {
++      expect(repairOcrName('Mewtwovmax'), 'Mewtwo VMAX');
++      expect(repairOcrName('Pikachu V MAX'), 'Pikachu VMAX');
++      expect(repairOcrName('GiratinaVSTAR'), 'Giratina VSTAR');
++      expect(repairOcrName('Giratina Vstar'), 'Giratina VSTAR');
++      expect(repairOcrName('Mewtwo-VMAX'), 'Mewtwo VMAX');
++      expect(repairOcrName('ZacianV-UNION'), 'Zacian V-UNION');
++      expect(repairOcrName('Zacian V UNION'), 'Zacian V-UNION');
++    });
++
++    test('ex / GX / BREAK / MEGA variants', () {
++      expect(repairOcrName('Charizardex'), 'Charizard ex');
++      expect(repairOcrName('Charizard Ex'), 'Charizard ex');
++      expect(repairOcrName('PikachuGX'), 'Pikachu GX');
++      expect(repairOcrName('Charizard gx'), 'Charizard GX');
++      expect(repairOcrName('GreninjaBREAK'), 'Greninja BREAK');
++      expect(repairOcrName('NAY MEGA Charizard X ex'), 'Mega Charizard X ex');
++    });
++
++    test('clean names and hyphenated old suffixes are untouched', () {
++      for (final n in ['Mewtwo-EX', 'Charizard-GX', 'Iron Valiant ex', 'Mr. Mime', "Farfetch'd", 'Porygon2', 'Vileplume', 'Mewtwo V']) {
++        expect(repairOcrName(n), n);
++      }
++    });
++
++    test('cleanName drops glare specks around a foil name', () {
++      expect(CardTextParser.cleanName('- Pikachu VMAX .'), 'Pikachu VMAX');
++      expect(CardTextParser.cleanName('Mewtwo V|MAX 320 HP'), 'Mewtwo VMAX');
++      expect(CardTextParser.cleanName('*Charizardex|'), 'Charizard ex');
++    });
++
++    test('nameVariants strips the V-UNION suffix', () {
++      expect(nameVariants('Zacian V-UNION'), contains('Zacian'));
++    });
++  });
++
++  group('enhanceForOcr', () {
++    test('stretches a washed-out crop and leaves a flat one alone', () {
++      final washed = img.Image(width: 20, height: 20);
++      for (final p in washed) {
++        final v = p.x < 10 ? 200 : 235;
++        p
++          ..r = v
++          ..g = v
++          ..b = v;
++      }
++      final out = enhanceForOcr(washed);
++      expect(out.getPixel(0, 0).r, lessThan(60));
++      expect(out.getPixel(15, 0).r, greaterThan(200));
++
++      final flat = img.Image(width: 8, height: 8)..clear(img.ColorRgb8(128, 128, 128));
++      expect(identical(enhanceForOcr(flat), flat), isTrue);
++    });
++  });
++}

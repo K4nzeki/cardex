@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as img;
 import 'package:cardex/features/scanner/scan_parser.dart';
 import 'package:cardex/features/scanner/ocr/ocr_codec.dart';
 
@@ -8,6 +9,7 @@ void main() {
   narrowByDetailsTests();
   garbledNameTests();
   neuralOcrCodecTests();
+  foilGlareTests();
   group('CardTextParser Tests', () {
     test('Parses collector number 025/102 and cleans Pikachu card name', () {
       final lines = [
@@ -434,6 +436,110 @@ void neuralOcrCodecTests() {
       ])!;
       expect(best.text, 'Centiskorch VMAX');
       expect(pickBestTitleRead(const [TitleRead('Zzz', 0.2, 'paddle')]), isNull);
+    });
+  });
+}
+
+void foilGlareTests() {
+  group('letter collector numbers', () {
+    test('promo and set-prefixed numbers survive', () {
+      expect(CardTextParser.sanitizeCollectorNumber('SWSH123'), 'SWSH123');
+      expect(CardTextParser.sanitizeCollectorNumber('SWSH 123'), 'SWSH123');
+      expect(CardTextParser.sanitizeCollectorNumber('SVP001'), 'SVP001');
+      expect(CardTextParser.sanitizeCollectorNumber('G SVP 001'), 'SVP001');
+      expect(CardTextParser.sanitizeCollectorNumber('SV087/SV122'), 'SV087/SV122');
+      expect(CardTextParser.sanitizeCollectorNumber('GG04/GG70'), 'GG04/GG70');
+      expect(CardTextParser.sanitizeCollectorNumber('TG12/TG30'), 'TG12/TG30');
+      expect(CardTextParser.sanitizeCollectorNumber('SM01'), 'SM01');
+      expect(CardTextParser.sanitizeCollectorNumber('XY-45'), 'XY45');
+    });
+
+    test('glare misreads of 0/1 inside the number are repaired', () {
+      expect(CardTextParser.sanitizeCollectorNumber('GG04/GG7O'), 'GG04/GG70');
+      expect(CardTextParser.sanitizeCollectorNumber('TG1O/TG3O'), 'TG10/TG30');
+      expect(CardTextParser.sanitizeCollectorNumber('SVP00l'), 'SVP001');
+    });
+
+    test('attack lines are not mistaken for collector numbers', () {
+      final r = CardTextParser.parse(['Pikachu V', 'Gnaw 10', 'Spark 30', 'SWSH123']);
+      expect(r.collectorNumber, 'SWSH123');
+      expect(r.attacks, ['Gnaw', 'Spark']);
+    });
+
+    test('normalizeCardNumber keeps prefixes and ignores spaces', () {
+      expect(normalizeCardNumber('SWSH 123'), 'SWSH123');
+      expect(normalizeCardNumber('SVP001'), 'SVP1');
+      expect(normalizeCardNumber('TG12/TG30'), 'TG12');
+      expect(normalizeCardNumber('GG04/GG70'), 'GG4');
+    });
+
+    test('SVP print matches a prefix-less TCGdex localId, exact prefix still wins', () {
+      final promo = CardCandidate.fromMap({'id': 'svp-001', 'name': 'Pikachu', 'localId': '001'});
+      expect(
+        findBestCardMatch([promo], scannedName: 'Pikachu', scannedNumber: 'SVP001', scannedHp: null, scannedAbilitiesOrAttacks: []),
+        isNotNull,
+      );
+      final other = CardCandidate.fromMap({'id': 'x-svp001', 'name': 'Pikachu', 'localId': 'SVP001'});
+      final best = findBestCardMatch([promo, other],
+          scannedName: 'Pikachu', scannedNumber: 'SVP001', scannedHp: null, scannedAbilitiesOrAttacks: []);
+      expect(best?.id, 'x-svp001');
+      expect(cardNumbersMatch('SV87', '85'), isFalse);
+    });
+  });
+
+  group('glare-damaged suffix names', () {
+    test('VMAX / VSTAR / V-UNION variants', () {
+      expect(repairOcrName('Mewtwovmax'), 'Mewtwo VMAX');
+      expect(repairOcrName('Pikachu V MAX'), 'Pikachu VMAX');
+      expect(repairOcrName('GiratinaVSTAR'), 'Giratina VSTAR');
+      expect(repairOcrName('Giratina Vstar'), 'Giratina VSTAR');
+      expect(repairOcrName('Mewtwo-VMAX'), 'Mewtwo VMAX');
+      expect(repairOcrName('ZacianV-UNION'), 'Zacian V-UNION');
+      expect(repairOcrName('Zacian V UNION'), 'Zacian V-UNION');
+    });
+
+    test('ex / GX / BREAK / MEGA variants', () {
+      expect(repairOcrName('Charizardex'), 'Charizard ex');
+      expect(repairOcrName('Charizard Ex'), 'Charizard ex');
+      expect(repairOcrName('PikachuGX'), 'Pikachu GX');
+      expect(repairOcrName('Charizard gx'), 'Charizard GX');
+      expect(repairOcrName('GreninjaBREAK'), 'Greninja BREAK');
+      expect(repairOcrName('NAY MEGA Charizard X ex'), 'Mega Charizard X ex');
+    });
+
+    test('clean names and hyphenated old suffixes are untouched', () {
+      for (final n in ['Mewtwo-EX', 'Charizard-GX', 'Iron Valiant ex', 'Mr. Mime', "Farfetch'd", 'Porygon2', 'Vileplume', 'Mewtwo V']) {
+        expect(repairOcrName(n), n);
+      }
+    });
+
+    test('cleanName drops glare specks around a foil name', () {
+      expect(CardTextParser.cleanName('- Pikachu VMAX .'), 'Pikachu VMAX');
+      expect(CardTextParser.cleanName('Mewtwo V|MAX 320 HP'), 'Mewtwo VMAX');
+      expect(CardTextParser.cleanName('*Charizardex|'), 'Charizard ex');
+    });
+
+    test('nameVariants strips the V-UNION suffix', () {
+      expect(nameVariants('Zacian V-UNION'), contains('Zacian'));
+    });
+  });
+
+  group('enhanceForOcr', () {
+    test('stretches a washed-out crop and leaves a flat one alone', () {
+      final washed = img.Image(width: 20, height: 20);
+      for (final p in washed) {
+        final v = p.x < 10 ? 200 : 235;
+        p
+          ..r = v
+          ..g = v
+          ..b = v;
+      }
+      final out = enhanceForOcr(washed);
+      expect(out.getPixel(0, 0).r, lessThan(60));
+      expect(out.getPixel(15, 0).r, greaterThan(200));
+
+      final flat = img.Image(width: 8, height: 8)..clear(img.ColorRgb8(128, 128, 128));
+      expect(identical(enhanceForOcr(flat), flat), isTrue);
     });
   });
 }

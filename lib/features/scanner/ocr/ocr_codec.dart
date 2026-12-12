@@ -67,11 +67,50 @@ TitleRead? ctcGreedyDecode(List<List<double>> probs, List<String> charset, {Stri
   return TitleRead(text, sum / n, engine);
 }
 
+/// Stretches contrast between the 2nd and 98th luminance percentile and, for washed-out crops
+/// (foil/holo glare, mean > 170), darkens mid-tones with a gamma. Flat crops are returned untouched
+/// so noise is not amplified. Same LUT on R, G, B keeps the hue of rainbow foil.
+img.Image enhanceForOcr(img.Image src) {
+  final n = src.width * src.height;
+  if (n == 0) return src;
+  final hist = List<int>.filled(256, 0);
+  var sum = 0;
+  for (final p in src) {
+    final l = (0.299 * p.r + 0.587 * p.g + 0.114 * p.b).round().clamp(0, 255).toInt();
+    hist[l]++;
+    sum += l;
+  }
+  int percentile(double f) {
+    var acc = 0;
+    for (var i = 0; i < 256; i++) {
+      acc += hist[i];
+      if (acc >= n * f) return i;
+    }
+    return 255;
+  }
+
+  final lo = percentile(0.02), hi = percentile(0.98);
+  if (hi - lo < 24) return src;
+  final mean = sum / n;
+  final gamma = mean > 170 ? 1.0 + (mean - 170) / 85 : 1.0;
+  final lut = List<int>.generate(256, (v) {
+    final t = ((v - lo) / (hi - lo)).clamp(0.0, 1.0);
+    return (math.pow(t, gamma) * 255).round();
+  });
+  final out = src.clone();
+  for (final p in out) {
+    p.r = lut[p.r.toInt().clamp(0, 255).toInt()];
+    p.g = lut[p.g.toInt().clamp(0, 255).toInt()];
+    p.b = lut[p.b.toInt().clamp(0, 255).toInt()];
+  }
+  return out;
+}
+
 /// PP-OCR rec input: CHW float32, height 48, width follows the aspect ratio (48..320), (x/255-0.5)/0.5.
 ({Float32List data, int width}) paddleInput(img.Image crop) {
   const h = 48;
   final w = math.min(320, math.max(48, (h * crop.width / crop.height).ceil()));
-  final resized = img.copyResize(crop, width: w, height: h, interpolation: img.Interpolation.linear);
+  final resized = enhanceForOcr(img.copyResize(crop, width: w, height: h, interpolation: img.Interpolation.linear));
   final data = Float32List(3 * h * w);
   final hw = h * w;
   for (var y = 0; y < h; y++) {
@@ -90,7 +129,7 @@ TitleRead? ctcGreedyDecode(List<List<double>> probs, List<String> charset, {Stri
 
 /// TrOCR input: 384x384 CHW float32, mean 0.5 / std 0.5.
 Float32List trocrInput(img.Image crop, {int size = 384}) {
-  final resized = img.copyResize(crop, width: size, height: size, interpolation: img.Interpolation.linear);
+  final resized = enhanceForOcr(img.copyResize(crop, width: size, height: size, interpolation: img.Interpolation.linear));
   final hw = size * size;
   final data = Float32List(3 * hw);
   for (var y = 0; y < size; y++) {
