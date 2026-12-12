@@ -408,6 +408,7 @@ void neuralOcrCodecTests() {
       expect(isSuspiciousName(null), isTrue);
       expect(isSuspiciousName('NAY CentiskorchWMAX'), isTrue);
       expect(isSuspiciousName('CentiskorchVMAX'), isTrue);
+      expect(isSuspiciousName('Ditto V'), isTrue);
       expect(isSuspiciousName('Ch4rizard'), isTrue);
       expect(isSuspiciousName('Mewtwo VMAX'), isFalse);
       expect(isSuspiciousName("Farfetch'd"), isFalse);

@@ -538,6 +538,10 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
           right = math.max(right, b.right);
           bottom = math.max(bottom, b.bottom);
         }
+        if (RegExp(r'\sV$', caseSensitive: false).hasMatch(name)) {
+          // Include room for MAX/STAR when ML Kit stopped after the V.
+          right += (bottom - top) * 2.5;
+        }
         return Rect.fromLTRB(left, top, right, bottom);
       }
     }
