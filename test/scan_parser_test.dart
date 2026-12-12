@@ -354,12 +354,12 @@ void visionGuardTests() {
 void narrowByDetailsTests() {
   group('narrowByDetails', () {
     CardCandidate card(String id, int hp, List<String> attacks) => CardCandidate(
-      id: id,
-      name: 'Morpeko V',
-      hp: hp,
-      attacks: attacks,
-      rawData: {'id': id},
-    );
+          id: id,
+          name: 'Morpeko V',
+          hp: hp,
+          attacks: attacks,
+          rawData: {'id': id},
+        );
 
     test('keeps the only card whose attack and HP match the scan', () {
       final a = card('swsh1-79', 180, ['Max Discharge']);

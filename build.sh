@@ -23,7 +23,9 @@ echo "==> Bumped app version to $NEW_VERSION_STR"
 flutter clean
 flutter pub get
 
-flutter build apk --release --dart-define=STORE=sideload
+flutter build apk --release --dart-define=STORE=sideload \
+  --dart-define=VISION_PROXY_URL="${VISION_PROXY_URL:-}" \
+  --dart-define=VISION_APP_TOKEN="${VISION_APP_TOKEN:-}"
 
 VERSION=$(grep '^version:' pubspec.yaml | awk '{print $2}' | cut -d'+' -f1)
 BUILD=$(grep '^version:' pubspec.yaml | awk '{print $2}' | cut -d'+' -f2)

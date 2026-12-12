@@ -380,61 +380,20 @@ class _ScannerScreenState extends State<ScannerScreen> with WidgetsBindingObserv
     }
   }
 
-  static const _visionKey = String.fromEnvironment('ANTHROPIC_API_KEY');
+  // The Anthropic key lives ONLY on the proxy (see worker/). The app knows just the proxy URL and a
+  // low-value app token, so extracting them from the APK never exposes the real key.
+  // Build with: flutter run --dart-define=VISION_PROXY_URL=https://... --dart-define=VISION_APP_TOKEN=...
+  static const _visionUrl = String.fromEnvironment('VISION_PROXY_URL');
+  static const _visionToken = String.fromEnvironment('VISION_APP_TOKEN');
   DateTime _lastVisionCall = DateTime.fromMillisecondsSinceEpoch(0);
 
-  // Build with: flutter run --dart-define=ANTHROPIC_API_KEY=sk-ant-...
-  // Sends a full-color frame: NV21 -> RGB on Android, BGRA -> RGB on iOS.
-  // The key ships inside the app binary and can be extracted: personal builds only.
+  // Sends a downscaled full-color frame: NV21 -> RGB on Android, BGRA -> RGB on iOS.
   Future<CardTextParserResult?> _callVisionApiFallback(CameraImage image) async {
-    if (_visionKey.isEmpty || _controller == null) return null;
+    if (_visionUrl.isEmpty || _visionToken.isEmpty || _controller == null) return null;
     final now = DateTime.now();
     if (now.difference(_lastVisionCall).inSeconds < 4) return null;
     _lastVisionCall = now;
 
-    const visionPrompt = r'''
-You are an expert Pokémon Trading Card Game (TCG) optical analysis and card identification specialist.
-Your task is to analyze the provided camera image of a Pokémon card, overcome visual obstacles (such as foil/holographic glare, textured surfaces, shadows, low-contrast text, or partial obscuration), and extract structured card details optimized for querying the TCGdex API.
-
-### CONTEXT & RULES FOR CARD EXTRACTION:
-1. FOIL & TEXTURE RESILIENCE:
-- Foil, Secret Rare, Full Art, VMAX, VSTAR, ex, shiny, and gold cards often have reflective glare obscuring text. Look carefully across the entire card layout to cross-reference ambiguous letters.
-- Card Name: Located at the top left/top center. Even with holographic shine, reconstruct the name from typography, character forms, and contextual Pokémon lore (e.g. "Charizard", "Pikachu", "Iron Valiant", "Roaring Moon").
-- Collector Number & Set Code: Usually in the bottom left or bottom right (e.g., "024/198", "151/165", "SV2a 123", "SWSH045", "TG12/TG30"). Look for fractional numbers (X/Y) or "X of Y" markers.
-- HP / Stage: Top right HP (e.g. "220 HP", "60 HP"). Stage in top left (e.g., "Basic", "Stage 1", "Stage 2", "VMAX", "VSTAR", "ex", "MEGA").
-- Moves/Abilities: Read text boxes in the middle/lower half to find attack names (e.g., "Dragonite - Energy Hurricane", "Abyssal Press").
-
-2. STRICT NAME NORMALIZATION & VARIANT HANDLING:
-- TCGdex database uses standard English conventions. Strip minor artifact letters or debris.
-- Do NOT alter special regional/variant prefixes if they are official Card name words: "Alolan", "Galarian", "Hisuian", "Paldean", "Radiant", "Shiny", "M ", "Mega", "Prism Star", "Delta Species", "Dark", "Light", "Team Aqua's", "Team Magma's".
-- Handle common suffix forms correctly: "ex", "GX", "V", "VMAX", "VSTAR", "V-UNION", "BREAK", "TAG TEAM", "SP", "Lv.X". Do NOT append "ex" or "V" if it isn't part of the card name (check if it's a normal Pokémon or an ex/V rule box card).
-- Do not make up suffix typos. Normalize capitalization (e.g., "Charizard ex", "Origin Forme Dialga VSTAR", "Alolan Vulpix").
-
-3. TYPO CORRECTION & FUZZY ALIGNMENT:
-- Correct obvious OCR/camera misreads: "0" vs "O", "1" vs "I" vs "l", "S" vs "5", "rn" vs "m", missing dashes, or weird accents (e.g. "Porygon-Z", not "Porygon Z" or "PorygonZ").
-- Check common Pokémon dictionary spellings (e.g., "Meowscarada", "Gholdengo", "Miraidon", "Koraidon", "Chien-Pao", "Ting-Lu", "Chi-Yu", "Wo-Chien").
-
-4. DISAMBIGUATION & COLLECTOR NUMBER MATCHING:
-- Multiple sets can feature the same Pokémon. The exact collector number is critical: extract both the current card index and the set total if visible (e.g., "054/198", "215/197").
-- If the fraction is obscure, look at the set symbol or rarity symbol (e.g., white star, black star, holo star, secret rare gold star, promotion black star promo "SWSH262" or "SVP001").
-
-5. RESPONSE FORMAT:
-Provide your extraction ONLY as a raw, valid JSON object without any markdown wrapping or explanation. Use the following schema:
-
-{
-  "name": "Exact Pokémon Card Name (e.g., 'Charizard ex' or 'Alolan Ninetales')",
-  "number": "Collector number as string (e.g., '004/198', '151/165', 'SV012', 'TG14', or null if unreadable)",
-  "setTotal": "Total cards in set as string (e.g., '198', '165', or null)",
-  "setPrefix": "Set code/prefix if visible, e.g. 'SV3', 'SWSH', 'SVP', 'OBF', 'PAR' (or null)",
-  "hp": "HP number as integer (e.g., 220, 60, or null)",
-  "stage": "Basic / Stage 1 / Stage 2 / V / VMAX / VSTAR / ex / null",
-  "rarity": "Common / Uncommon / Rare / Double Rare / Ultra Rare / Special Illustration Rare / Secret Rare / Promo / null",
-  "attacks": ["Attack/Ability Name 1", "Attack/Ability Name 2"],
-  "confidenceScore": 0.0 to 1.0,
-  "hasFoilGlare": true/false,
-  "notes": "Brief observation on distinctive features, e.g. 'Full Art Shiny Charizard ex from Paldean Fates SV054/091'"
-}
-''';
     try {
       final w = image.width, h = image.height;
       final Uint8List rgb;
@@ -460,35 +419,18 @@ Provide your extraction ONLY as a raw, valid JSON object without any markdown wr
       final rotation = _controller!.description.sensorOrientation;
       if (rotation != 0) frame = img.copyRotate(frame, angle: rotation);
 
+      // Downscale: smaller upload, lower cost, and the proxy rejects oversized bodies.
+      if (frame.width > 1280) frame = img.copyResize(frame, width: 1280);
+
       final res = await http
           .post(
-        Uri.https('api.anthropic.com', '/v1/messages'),
-        headers: {
-          'x-api-key': _visionKey,
-          'anthropic-version': '2023-06-01',
-          'content-type': 'application/json',
-        },
-        body: jsonEncode({
-          'model': 'claude-haiku-5-5',
-          'max_tokens': 512,
-          'messages': [
-            {
-              'role': 'user',
-              'content': [
-                {
-                  'type': 'image',
-                  'source': {
-                    'type': 'base64',
-                    'media_type': 'image/jpeg',
-                    'data': base64Encode(img.encodeJpg(frame, quality: 80)),
-                  },
-                },
-                {'type': 'text', 'text': visionPrompt},
-              ],
+            Uri.parse(_visionUrl),
+            headers: {
+              'x-app-token': _visionToken,
+              'content-type': 'application/json',
             },
-          ],
-        }),
-      )
+            body: jsonEncode({'image': base64Encode(img.encodeJpg(frame, quality: 75))}),
+          )
           .timeout(const Duration(seconds: 20));
       if (res.statusCode != 200) return null;
 
@@ -527,7 +469,7 @@ Provide your extraction ONLY as a raw, valid JSON object without any markdown wr
     final pending = _pendingKey;
     final resolved = normalizeCardName(resolvedName);
     _committedKeys
-        .addAll([?pending, ?resolved]);
+      .addAll([?pending, ?resolved]);
     _lastSeenCommitted = DateTime.now();
     _scanLockDetector.reset();
   }
@@ -542,7 +484,7 @@ Provide your extraction ONLY as a raw, valid JSON object without any markdown wr
         title: const Text('Already scanned', style: TextStyle(color: Colors.white)),
         content: Text(
           '${existing.name} (#${existing.collectorNumber}) is already in this batch '
-              '(x${existing.quantity}). Add another copy?',
+          '(x${existing.quantity}). Add another copy?',
           style: const TextStyle(color: Colors.white70),
         ),
         actions: [
@@ -820,7 +762,7 @@ Provide your extraction ONLY as a raw, valid JSON object without any markdown wr
 
     _markCommitted((cardData['name'] ?? '').toString());
     final dupIndex = _batchItems.indexWhere(
-          (item) => item.cardId == cardId && item.variant == variantLabel,
+      (item) => item.cardId == cardId && item.variant == variantLabel,
     );
     if (dupIndex >= 0) {
       final addAnother = await _confirmDuplicateScan(_batchItems[dupIndex]);

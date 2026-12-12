@@ -213,10 +213,10 @@ CardCandidate? findBestCardMatch(
 /// candidates that agree best with the attack/ability names and HP read from the card.
 /// Returns [detailed] unchanged when nothing agrees, so the caller can still ask the user.
 List<CardCandidate> narrowByDetails(
-    List<CardCandidate> detailed, {
-      int? scannedHp,
-      required List<String> scannedMoves,
-    }) {
+  List<CardCandidate> detailed, {
+  int? scannedHp,
+  required List<String> scannedMoves,
+}) {
   if (detailed.length < 2) return detailed;
   int scoreOf(CardCandidate c) {
     var s = 0;

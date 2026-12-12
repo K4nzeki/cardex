@@ -1,0 +1,10 @@
+name = "cardex-vision-proxy"
+main = "src/index.js"
+compatibility_date = "2025-01-01"
+
+# 20 requests per 60 seconds per IP. Tune to taste.
+[[unsafe.bindings]]
+name = "LIMITER"
+type = "ratelimit"
+namespace_id = "1001"
+simple = { limit = 20, period = 60 }
