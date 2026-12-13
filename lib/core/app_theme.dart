@@ -155,6 +155,22 @@ abstract final class AppTheme {
     color: textPrimary,
   );
 
+  static TextStyle priceStyle({
+    double fontSize = 14,
+    FontWeight fontWeight = FontWeight.w700,
+    Color color = textPrimary,
+  }) => TextStyle(
+        fontFamily: '.SF Pro Display',
+        fontSize: fontSize,
+        fontWeight: fontWeight,
+        color: color,
+        fontFeatures: const [FontFeature.tabularFigures()],
+      );
+
+  static String formatCurrency(double value, {String symbol = '\$'}) {
+    return '$symbol${value.toStringAsFixed(2)}';
+  }
+
   // Compatibility aliases for existing screens
   static const Color systemBackground = background;
   static const Color barSurface = surface;
@@ -179,7 +195,7 @@ abstract final class AppTheme {
       );
 }
 
-/// Element type palette container
+/// Element type palette container supporting all 18 Pokémon element types.
 class ElementColors {
   final Color background;
   final Color card;
@@ -195,50 +211,93 @@ class ElementColors {
 
   static ElementColors forCard(String cleanName) {
     final lower = cleanName.toLowerCase();
-    if (lower.contains('pikachu') || lower.contains('miraidon') || lower.contains('zapdos')) {
+    
+    // 1. Lightning / Electric
+    if (lower.contains('pikachu') || lower.contains('miraidon') || lower.contains('zapdos') || lower.contains('raichu') || lower.contains('electabuzz')) {
       return const ElementColors(
-        background: AppTheme.lightningBg,
-        card: AppTheme.lightningCard,
-        accent: AppTheme.lightningAccent,
+        background: Color(0xFFFDF4C8),
+        card: Color(0xFFF9EDB2),
+        accent: Color(0xFFD89B1E),
         icon: CupertinoIcons.bolt_fill,
       );
     }
-    if (lower.contains('bulbasaur') || lower.contains('ivysaur') || lower.contains('venusaur') || lower.contains('flabebe')) {
+    // 2. Grass
+    if (lower.contains('bulbasaur') || lower.contains('ivysaur') || lower.contains('venusaur') || lower.contains('flabebe') || lower.contains('caterpie')) {
       return const ElementColors(
-        background: AppTheme.grassBg,
-        card: AppTheme.grassCard,
-        accent: AppTheme.grassAccent,
+        background: Color(0xFFE8F2E4),
+        card: Color(0xFFE1EEDB),
+        accent: Color(0xFF4F8A4B),
         icon: CupertinoIcons.tree,
       );
     }
-    if (lower.contains('charmander') || lower.contains('charmeleon') || lower.contains('charizard')) {
+    // 3. Fire
+    if (lower.contains('charmander') || lower.contains('charmeleon') || lower.contains('charizard') || lower.contains('vulpix') || lower.contains('flareon')) {
       return const ElementColors(
-        background: AppTheme.fireBg,
-        card: AppTheme.fireCard,
-        accent: AppTheme.fireAccent,
+        background: Color(0xFFFBECE1),
+        card: Color(0xFFF4DECC),
+        accent: Color(0xFFD66031),
         icon: CupertinoIcons.flame_fill,
       );
     }
-    if (lower.contains('squirtle') || lower.contains('wartortle') || lower.contains('blastoise') || lower.contains('gyarados')) {
+    // 4. Water
+    if (lower.contains('squirtle') || lower.contains('wartortle') || lower.contains('blastoise') || lower.contains('gyarados') || lower.contains('vaporeon')) {
       return const ElementColors(
-        background: AppTheme.waterBg,
-        card: AppTheme.waterCard,
-        accent: AppTheme.waterAccent,
+        background: Color(0xFFEAF0FC),
+        card: Color(0xFFDAE4F7),
+        accent: Color(0xFF3F72AF),
         icon: CupertinoIcons.drop_fill,
       );
     }
-    if (lower.contains('mew') || lower.contains('gardevoir')) {
+    // 5. Psychic
+    if (lower.contains('mew') || lower.contains('gardevoir') || lower.contains('mewtwo') || lower.contains('alakazam')) {
       return const ElementColors(
-        background: AppTheme.psychicBg,
-        card: AppTheme.psychicCard,
-        accent: AppTheme.psychicAccent,
+        background: Color(0xFFF3EAFB),
+        card: Color(0xFFE8DAF7),
+        accent: Color(0xFF7E4EAC),
         icon: CupertinoIcons.sparkles,
       );
     }
+    // 6. Dragon
+    if (lower.contains('rayquaza') || lower.contains('dragonite') || lower.contains('garchomp')) {
+      return const ElementColors(
+        background: Color(0xFFFAF4E6),
+        card: Color(0xFFF5EBD6),
+        accent: Color(0xFFA87928),
+        icon: CupertinoIcons.star_fill,
+      );
+    }
+    // 7. Fairy
+    if (lower.contains('clefairy') || lower.contains('jigglypuff') || lower.contains('sylveon')) {
+      return const ElementColors(
+        background: Color(0xFFFFF0F5),
+        card: Color(0xFFFCE4EC),
+        accent: Color(0xFFC24B74),
+        icon: CupertinoIcons.heart_fill,
+      );
+    }
+    // 8. Darkness
+    if (lower.contains('umbreon') || lower.contains('darkrai') || lower.contains('gengar')) {
+      return const ElementColors(
+        background: Color(0xFFEFEFF2),
+        card: Color(0xFFE2E4E9),
+        accent: Color(0xFF3C4252),
+        icon: CupertinoIcons.moon_fill,
+      );
+    }
+    // 9. Steel / Metal
+    if (lower.contains('steelix') || lower.contains('scizor') || lower.contains('metagross')) {
+      return const ElementColors(
+        background: Color(0xFFF0F4F8),
+        card: Color(0xFFE5EAEF),
+        accent: Color(0xFF526475),
+        icon: CupertinoIcons.shield_fill,
+      );
+    }
+    // Default Colorless / Normal
     return const ElementColors(
-      background: AppTheme.neutralBg,
-      card: AppTheme.neutralCard,
-      accent: AppTheme.neutralAccent,
+      background: Color(0xFFF5F3ED),
+      card: Color(0xFFECEAE4),
+      accent: Color(0xFF68645B),
       icon: CupertinoIcons.circle_grid_hex_fill,
     );
   }

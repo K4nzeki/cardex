@@ -108,4 +108,18 @@ void main() {
     expect(cards.map((c) => c.id), contains('sv3pt5-25'));
     expect(cards.every((c) => c.hasPokeball), isTrue);
   });
+
+  test('fraction "036/072" resolves Shining Fates Charizard VMAX', () async {
+    final cards = await DatabaseService.instance.searchCards('036/072');
+    expect(cards, isNotEmpty);
+    expect(cards.first.id, 'shf-036');
+    expect(cards.first.displayName, 'Charizard VMAX');
+  });
+
+  test('totalPortfolioValue calculates sum of owned cards correctly', () async {
+    final db = DatabaseService.instance;
+    await db.addCopies('sv3pt5-001', CardVariant.normal, 2);
+    final portfolioVal = await db.totalPortfolioValue();
+    expect(portfolioVal, greaterThan(0.0));
+  });
 }

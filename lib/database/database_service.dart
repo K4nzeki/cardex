@@ -39,7 +39,7 @@ class DatabaseService {
   /// in-memory database factory instead of platform channels.
   static DatabaseFactory? debugDatabaseFactory;
 
-  static const int _schemaVersion = 3;
+  static const int _schemaVersion = 6;
 
   Database? _db;
   Future<Database>? _opening;
@@ -96,8 +96,41 @@ class DatabaseService {
     }
   }
 
+  Future<void> _createIndexes(Database db) async {
+    final idxs = [
+      'CREATE INDEX IF NOT EXISTS idx_cards_category ON cards(category)',
+      'CREATE INDEX IF NOT EXISTS idx_cards_rarity ON cards(rarity)',
+      'CREATE INDEX IF NOT EXISTS idx_cards_expansion ON cards(expansion_id)',
+      'CREATE INDEX IF NOT EXISTS idx_cards_illustrator ON cards(illustrator)',
+      'CREATE INDEX IF NOT EXISTS idx_cards_hp ON cards(hp)',
+    ];
+    for (final sql in idxs) {
+      try {
+        await db.execute(sql);
+      } catch (_) {}
+    }
+  }
+
   Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
+    if (oldVersion < 5) {
+      try {
+        await db.execute('ALTER TABLE cards ADD COLUMN price_standard REAL DEFAULT 2.50');
+        await db.execute('ALTER TABLE cards ADD COLUMN price_reverse_holo REAL DEFAULT 4.50');
+        await db.execute('ALTER TABLE collection ADD COLUMN custom_value REAL');
+      } catch (_) {}
+    }
+    if (oldVersion < 6) {
+      try {
+        await db.execute("ALTER TABLE cards ADD COLUMN category TEXT NOT NULL DEFAULT 'Pokemon'");
+        await db.execute("ALTER TABLE cards ADD COLUMN sub_types TEXT");
+        await db.execute("ALTER TABLE cards ADD COLUMN hp INTEGER");
+        await db.execute("ALTER TABLE cards ADD COLUMN expansion_id TEXT");
+        await db.execute("ALTER TABLE cards ADD COLUMN illustrator TEXT");
+      } catch (_) {}
+    }
     await db.execute(_cardsDdl);
+    await db.execute(_expansionsDdl);
+    await _createIndexes(db);
     await _createFts(db);
     await db.execute(_collectionDdl);
     await _insertSeed(db);
@@ -105,6 +138,8 @@ class DatabaseService {
 
   Future<void> _createSchema(Database db, int version) async {
     await db.execute(_cardsDdl);
+    await db.execute(_expansionsDdl);
+    await _createIndexes(db);
     await _createFts(db);
     await db.execute(_collectionDdl);
     await _insertSeed(db);
@@ -131,12 +166,30 @@ class DatabaseService {
       artist TEXT,
       release_date TEXT,
       image_path TEXT NOT NULL,
+      category TEXT NOT NULL DEFAULT 'Pokemon',
+      sub_types TEXT,
+      hp INTEGER,
+      expansion_id TEXT,
+      illustrator TEXT,
       has_normal INTEGER DEFAULT 0,
       has_holo INTEGER DEFAULT 0,
       has_reverse INTEGER DEFAULT 0,
       has_first_edition INTEGER DEFAULT 0,
       has_pokeball INTEGER DEFAULT 0,
-      has_masterball INTEGER DEFAULT 0
+      has_masterball INTEGER DEFAULT 0,
+      price_standard REAL DEFAULT 2.50,
+      price_reverse_holo REAL DEFAULT 4.50
+    )''';
+
+  static const String _expansionsDdl = '''
+    CREATE TABLE IF NOT EXISTS expansions (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        series TEXT,
+        release_date TEXT,
+        card_count_official INTEGER,
+        symbol_url TEXT,
+        logo_url TEXT
     )''';
 
   static const String _ftsDdl = '''
@@ -156,6 +209,7 @@ class DatabaseService {
       card_id TEXT NOT NULL,
       variant TEXT NOT NULL,
       count INTEGER NOT NULL DEFAULT 1,
+      custom_value REAL,
       PRIMARY KEY (card_id, variant)
     )''';
 
@@ -348,16 +402,10 @@ class DatabaseService {
 
   Future<List<CardModel>> _ftsSearch(Database db, ParsedQuery parsed,
       {required int limit}) async {
-    if (!_ftsOk) return const [];
     final match = parsed.ftsMatch;
     final where = <String>[];
     final args = <Object?>[];
 
-    if (match != null) {
-      where.add('cards_fts MATCH ?');
-      args.add(match);
-    }
-    // Fraction denominator / set+number narrow below the FTS net.
     if (parsed.setCode != null) {
       where.add('UPPER(cards.set_code) = ?');
       args.add(parsed.setCode!.toUpperCase());
@@ -370,12 +418,27 @@ class DatabaseService {
       where.add('cards.set_printed_total = ?');
       args.add(parsed.printedTotal);
     }
+
+    if (match != null && _ftsOk) {
+      final ftsWhere = ['cards_fts MATCH ?', ...where];
+      final ftsArgs = [match, ...args];
+      try {
+        final rows = await db.rawQuery(
+          'SELECT cards.* FROM cards JOIN cards_fts ON cards.id = cards_fts.card_id '
+          'WHERE ${ftsWhere.join(' AND ')} ORDER BY bm25(cards_fts) LIMIT ?',
+          [...ftsArgs, limit],
+        );
+        return rows.map(CardModel.fromMap).toList();
+      } on DatabaseException {
+        // Fall back to direct cards table query below if FTS fails
+      }
+    }
+
     if (where.isEmpty) return [];
 
     try {
       final rows = await db.rawQuery(
-        'SELECT cards.* FROM cards JOIN cards_fts ON cards.id = cards_fts.card_id '
-        'WHERE ${where.join(' AND ')} ORDER BY bm25(cards_fts) LIMIT ?',
+        'SELECT cards.* FROM cards WHERE ${where.join(' AND ')} LIMIT ?',
         [...args, limit],
       );
       return rows.map(CardModel.fromMap).toList();
@@ -435,6 +498,37 @@ class DatabaseService {
     return rows.map(CardModel.fromMap).toList();
   }
 
+  Future<List<ExpansionModel>> getAllExpansions() async {
+    final db = await database;
+    final rows = await db.query('expansions', orderBy: 'release_date DESC');
+    if (rows.isEmpty) {
+      final setRows = await db.rawQuery('SELECT DISTINCT set_code, set_name, release_date FROM cards');
+      return [
+        for (final r in setRows)
+          ExpansionModel(
+            id: r['set_code'] as String? ?? '',
+            name: r['set_name'] as String? ?? '',
+            releaseDate: r['release_date'] as String?,
+          ),
+      ];
+    }
+    return rows.map(ExpansionModel.fromMap).toList();
+  }
+
+  Future<List<String>> getDistinctRarities() async {
+    final db = await database;
+    final rows = await db.rawQuery(
+        "SELECT DISTINCT rarity FROM cards WHERE rarity IS NOT NULL AND rarity != '' ORDER BY rarity ASC");
+    return [for (final r in rows) r['rarity'] as String? ?? ''].where((s) => s.isNotEmpty).toList();
+  }
+
+  Future<List<String>> getDistinctIllustrators() async {
+    final db = await database;
+    final rows = await db.rawQuery(
+        "SELECT DISTINCT illustrator FROM cards WHERE illustrator IS NOT NULL AND illustrator != '' ORDER BY illustrator ASC");
+    return [for (final r in rows) r['illustrator'] as String? ?? ''].where((s) => s.isNotEmpty).toList();
+  }
+
   Future<CardModel?> cardById(String id) async {
     final db = await database;
     final rows = await db.query('cards', where: 'id = ?', whereArgs: [id], limit: 1);
@@ -445,16 +539,16 @@ class DatabaseService {
   // Collection (the user's physical binder)
   // ------------------------------------------------------------------
 
-  Future<void> addCopy(String cardId, CardVariant variant) =>
-      addCopies(cardId, variant, 1);
+  Future<void> addCopy(String cardId, CardVariant variant, {double? customValue}) =>
+      addCopies(cardId, variant, 1, customValue: customValue);
 
-  Future<void> addCopies(String cardId, CardVariant variant, int count) async {
+  Future<void> addCopies(String cardId, CardVariant variant, int count, {double? customValue}) async {
     if (count <= 0) return;
     final db = await database;
     await db.rawInsert(
-      'INSERT INTO collection (card_id, variant, count) VALUES (?, ?, ?) '
-      'ON CONFLICT(card_id, variant) DO UPDATE SET count = count + ?',
-      [cardId, variant.dbKey, count, count],
+      'INSERT INTO collection (card_id, variant, count, custom_value) VALUES (?, ?, ?, ?) '
+      'ON CONFLICT(card_id, variant) DO UPDATE SET count = count + ?, custom_value = COALESCE(?, custom_value)',
+      [cardId, variant.dbKey, count, customValue, count, customValue],
     );
   }
 
@@ -490,13 +584,13 @@ class DatabaseService {
     return {for (final r in rows) r['card_id'] as String? ?? ''}..remove('');
   }
 
-  /// Every owned (card, variant) pair with its copy count, newest first —
+  /// Every owned (card, variant) pair with its copy count and custom value, newest first —
   /// backs the Collection tab.
   Future<List<(CardModel, CollectionItem)>> ownedItems() async {
     final db = await database;
     final rows = await db.rawQuery(
       'SELECT cards.*, collection.variant AS owned_variant, '
-      'collection.count AS owned_count FROM collection '
+      'collection.count AS owned_count, collection.custom_value FROM collection '
       'JOIN cards ON cards.id = collection.card_id '
       'WHERE collection.count > 0 '
       'ORDER BY cards.release_date DESC, cards.display_name ASC',
@@ -510,6 +604,7 @@ class DatabaseService {
             variant:
                 CardVariant.fromDbKey(r['owned_variant'] as String? ?? 'normal'),
             count: (r['owned_count'] as num?)?.toInt() ?? 0,
+            customValue: (r['custom_value'] as num?)?.toDouble(),
           ),
         ),
     ];
@@ -520,6 +615,35 @@ class DatabaseService {
     return Sqflite.firstIntValue(
             await db.rawQuery('SELECT COALESCE(SUM(count), 0) FROM collection')) ??
         0;
+  }
+
+  /// Total market value sum across all owned items in the collection.
+  Future<double> totalPortfolioValue() async {
+    final items = await ownedItems();
+    double sum = 0.0;
+    for (final (card, item) in items) {
+      final unitValue = item.customValue ?? card.priceForVariant(item.variant);
+      sum += unitValue * item.count;
+    }
+    return sum;
+  }
+
+  /// Insert or update a card fetched from online API into the local catalog.
+  Future<void> upsertCard(CardModel card) async {
+    final db = await database;
+    await db.insert('cards', card.toMap(),
+        conflictAlgorithm: ConflictAlgorithm.replace);
+    if (_ftsOk) {
+      await db.insert('cards_fts', {
+        'card_id': card.id,
+        'name': card.displayName,
+        'set_name': card.setName,
+        'set_code': card.setCode,
+        'number': card.number,
+        'artist': card.artist,
+        'rarity': card.rarity,
+      }, conflictAlgorithm: ConflictAlgorithm.replace);
+    }
   }
 
   static String _variantColumn(CardVariant variant) => switch (variant) {

@@ -36,13 +36,14 @@ class MinimalTradingCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final element = ElementColors.forCard(card.cleanName);
+    final radius = (cardWidth * 0.11).clamp(6.0, 16.0);
 
     final cardContent = Container(
       width: cardWidth,
       height: cardHeight,
       decoration: BoxDecoration(
         color: AppTheme.surface,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(radius),
         boxShadow: const [
           BoxShadow(
             color: Color(0x1A000000),
@@ -57,7 +58,7 @@ class MinimalTradingCard extends StatelessWidget {
         ],
       ),
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(radius),
         child: FoilOverlay(
           variant: variant,
           intensity: 0.85,

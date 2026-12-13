@@ -3,6 +3,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import '../core/app_theme.dart';
 import '../database/database_service.dart';
 import '../models/card_model.dart';
+import '../widgets/card_face.dart';
 import '../widgets/foil_overlay.dart';
 import '../widgets/minimal_card_graphic.dart';
 
@@ -123,13 +124,10 @@ class _CardDetailScreenState extends State<CardDetailScreen> {
                         child: TiltCard(
                           variant: _variant,
                           borderRadius: 16,
-                          child: MinimalTradingCard(
+                          child: CardFace(
                             card: card,
                             variant: _variant,
-                            cardWidth: 136,
-                            cardHeight: 190,
-                            showOrbits: true,
-                            orbitRadius: 136,
+                            thumbnail: false,
                           ),
                         ),
                       ),
@@ -145,9 +143,77 @@ class _CardDetailScreenState extends State<CardDetailScreen> {
             child: ListView(
               padding: const EdgeInsets.fromLTRB(20, 20, 20, 28),
               children: [
-                Text(card.setName.toUpperCase(), style: AppTheme.eyebrow),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(card.setName.toUpperCase(), style: AppTheme.eyebrow),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: element.card,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: element.accent.withValues(alpha: 0.3)),
+                      ),
+                      child: Text(
+                        'Market: ${AppTheme.formatCurrency(card.priceForVariant(_variant))}',
+                        style: TextStyle(
+                          fontFamily: '.SF Pro Display',
+                          fontSize: 12,
+                          fontWeight: FontWeight.w800,
+                          color: element.accent,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
                 const SizedBox(height: 4),
                 Text(card.displayName, style: AppTheme.largeTitle),
+                const SizedBox(height: 12),
+
+                // Header Metadata Strip: Category pill, Subtype, HP badge
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: AppTheme.brandIndigoMuted,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        card.category.label,
+                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.brandIndigo),
+                      ),
+                    ),
+                    if (card.hp != null) ...[
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFFEBEE),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          'HP ${card.hp}',
+                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: Color(0xFFC62828)),
+                        ),
+                      ),
+                    ],
+                    if (card.subTypes.isNotEmpty) ...[
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: AppTheme.surfaceAlt,
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          card.subTypes.join(', '),
+                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppTheme.textSecondary),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
                 const SizedBox(height: 18),
 
                 // Finish switcher (only finishes that exist on this card)
@@ -189,11 +255,21 @@ class _CardDetailScreenState extends State<CardDetailScreen> {
                   decoration: AppTheme.cardSurface(radius: 16),
                   child: Column(
                     children: [
-                      _row('Set', card.setName),
+                      _row('Expansion', '${card.setName} • ${card.number}'),
                       _hairline(),
-                      _row('Collector number', card.number),
+                      _row('Rarity', card.rarity),
+                      _hairline(),
+                      _row('Illustrator', 'Illus. ${card.illustrator ?? card.artist}'),
+                      _hairline(),
+                      _row('Set code', card.setCode),
                       _hairline(),
                       _row('Variant', _variantLabel(_variant)),
+                      _hairline(),
+                      _row('Market value (each)',
+                          AppTheme.formatCurrency(card.priceForVariant(_variant))),
+                      _hairline(),
+                      _row('Total value',
+                          AppTheme.formatCurrency(card.priceForVariant(_variant) * _owned)),
                       _hairline(),
                       Padding(
                         padding: const EdgeInsets.symmetric(

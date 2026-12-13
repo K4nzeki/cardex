@@ -3,9 +3,9 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import '../core/app_theme.dart';
 import '../database/database_service.dart';
 import '../models/card_model.dart';
+import '../widgets/card_face.dart';
 import '../widgets/minimal_card_graphic.dart';
-
-/// Screen 02: "Add card" from Figma designs.
+import 'add_card_screen.dart';
 ///
 /// Fields:
 ///  - Collector number input (e.g. "133/165" or "025", "199")
@@ -26,6 +26,7 @@ class AddCardScreen extends StatefulWidget {
 class _AddCardScreenState extends State<AddCardScreen> {
   final DatabaseService _db = DatabaseService.instance;
   final TextEditingController _numberController = TextEditingController();
+  final TextEditingController _valueController = TextEditingController();
 
   CardModel? _matchedCard;
   CardVariant _selectedVariant = CardVariant.normal;
@@ -39,6 +40,7 @@ class _AddCardScreenState extends State<AddCardScreen> {
       _matchedCard = widget.initialCard;
       _numberController.text = widget.initialCard!.number;
       _selectedVariant = CardVariant.defaultFor(widget.initialCard!);
+      _valueController.text = _matchedCard!.priceForVariant(_selectedVariant).toStringAsFixed(2);
     } else {
       _numberController.text = '133/165';
       _lookupCard('133/165');
@@ -48,13 +50,17 @@ class _AddCardScreenState extends State<AddCardScreen> {
   @override
   void dispose() {
     _numberController.dispose();
+    _valueController.dispose();
     super.dispose();
   }
 
   Future<void> _lookupCard(String query) async {
     final clean = query.trim().replaceAll('#', '').trim();
     if (clean.isEmpty) {
-      setState(() => _matchedCard = null);
+      setState(() {
+        _matchedCard = null;
+        _valueController.text = '';
+      });
       return;
     }
 
@@ -69,8 +75,11 @@ class _AddCardScreenState extends State<AddCardScreen> {
         if (!_selectedVariant.existsOn(results.first)) {
           _selectedVariant = CardVariant.defaultFor(results.first);
         }
+        _valueController.text =
+            results.first.priceForVariant(_selectedVariant).toStringAsFixed(2);
       } else {
         _matchedCard = null;
+        _valueController.text = '';
       }
     });
   }
@@ -79,11 +88,18 @@ class _AddCardScreenState extends State<AddCardScreen> {
     final card = _matchedCard;
     if (card == null) return;
 
-    await _db.addCopies(card.id, _selectedVariant, _quantity);
+    final customVal = double.tryParse(_valueController.text.trim());
+    await _db.addCopies(card.id, _selectedVariant, _quantity, customValue: customVal);
 
     if (mounted) {
       Navigator.of(context).pop(true);
     }
+  }
+
+  String _calculateSubtotal() {
+    final val = double.tryParse(_valueController.text.trim()) ??
+        (_matchedCard != null ? _matchedCard!.priceForVariant(_selectedVariant) : 2.50);
+    return AppTheme.formatCurrency(val * _quantity);
   }
 
   @override
@@ -181,11 +197,17 @@ class _AddCardScreenState extends State<AddCardScreen> {
                       padding: const EdgeInsets.all(12),
                       child: Row(
                         children: [
-                          MinimalTradingCard(
-                            card: card,
-                            variant: _selectedVariant,
-                            cardWidth: 64,
-                            cardHeight: 90,
+                          SizedBox(
+                            width: 64,
+                            height: 90,
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(10),
+                              child: CardFace(
+                                card: card,
+                                variant: _selectedVariant,
+                                thumbnail: false,
+                              ),
+                            ),
                           ),
                           const SizedBox(width: 16),
                           Expanded(
@@ -216,6 +238,70 @@ class _AddCardScreenState extends State<AddCardScreen> {
                           ),
                         ],
                       ),
+                    )
+                  else if (_numberController.text.trim().isNotEmpty)
+                    Container(
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFFF3CD),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: const Color(0xFFFFEEBA)),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              const Icon(CupertinoIcons.exclamationmark_triangle,
+                                  size: 18, color: Color(0xFF856404)),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  'No card matching "${_numberController.text.trim()}" in catalog',
+                                  style: const TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
+                                    color: Color(0xFF856404),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 10),
+                          const Text(
+                            'Try these popular card numbers:',
+                            style: TextStyle(fontSize: 12, color: Color(0xFF856404)),
+                          ),
+                          const SizedBox(height: 6),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 6,
+                            children: ['036/072', '133/165', '025/165', '199/165', '4/102'].map((cardNum) {
+                              return GestureDetector(
+                                onTap: () {
+                                  _numberController.text = cardNum;
+                                  _lookupCard(cardNum);
+                                },
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFF856404).withValues(alpha: 0.15),
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  child: Text(
+                                    cardNum,
+                                    style: const TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w700,
+                                      color: Color(0xFF856404),
+                                    ),
+                                  ),
+                                ),
+                              );
+                            }).toList(),
+                          ),
+                        ],
+                      ),
                     ),
                   const SizedBox(height: 24),
 
@@ -232,7 +318,15 @@ class _AddCardScreenState extends State<AddCardScreen> {
                       final isSelected = _selectedVariant == variant;
                       final label = variant == CardVariant.normal ? 'Standard' : variant.label;
                       return GestureDetector(
-                        onTap: () => setState(() => _selectedVariant = variant),
+                        onTap: () {
+                          setState(() {
+                            _selectedVariant = variant;
+                            if (_matchedCard != null) {
+                              _valueController.text =
+                                  _matchedCard!.priceForVariant(variant).toStringAsFixed(2);
+                            }
+                          });
+                        },
                         child: Container(
                           padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
                           decoration: BoxDecoration(
@@ -268,7 +362,39 @@ class _AddCardScreenState extends State<AddCardScreen> {
                   const Text('Choose the finish on your card.', style: AppTheme.caption),
                   const SizedBox(height: 24),
 
-                  // Field 3: Quantity stepper
+                  // Field 3: Card Value (Optional override)
+                  const Text(
+                    'Card value (USD)',
+                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: AppTheme.textPrimary),
+                  ),
+                  const SizedBox(height: 8),
+                  Container(
+                    decoration: BoxDecoration(
+                      color: AppTheme.surface,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: AppTheme.separator, width: 1),
+                    ),
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+                    child: Row(
+                      children: [
+                        const Text('\$ ', style: TextStyle(color: AppTheme.textMuted, fontSize: 17, fontWeight: FontWeight.w600)),
+                        Expanded(
+                          child: CupertinoTextField(
+                            controller: _valueController,
+                            decoration: null,
+                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                            style: const TextStyle(color: AppTheme.textPrimary, fontSize: 16, fontWeight: FontWeight.w600),
+                            onChanged: (_) => setState(() {}),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  const Text('Pre-filled with estimated market value. Editable.', style: AppTheme.caption),
+                  const SizedBox(height: 24),
+
+                  // Field 4: Quantity stepper
                   const Text(
                     'Quantity',
                     style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: AppTheme.textPrimary),
@@ -314,6 +440,16 @@ class _AddCardScreenState extends State<AddCardScreen> {
                               ),
                             ),
                           ],
+                        ),
+                      ),
+                      const SizedBox(width: 16),
+                      Text(
+                        'Subtotal: ${_calculateSubtotal()}',
+                        style: const TextStyle(
+                          fontFamily: '.SF Pro Display',
+                          fontSize: 15,
+                          fontWeight: FontWeight.w800,
+                          color: AppTheme.brandIndigo,
                         ),
                       ),
                     ],

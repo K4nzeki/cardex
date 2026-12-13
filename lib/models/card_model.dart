@@ -1,3 +1,68 @@
+/// Card category: Pokémon, Trainer, or Energy.
+enum CardCategory {
+  pokemon('Pokemon'),
+  trainer('Trainer'),
+  energy('Energy');
+
+  final String label;
+  const CardCategory(this.label);
+
+  static CardCategory fromString(String? val) {
+    switch (val?.toLowerCase()) {
+      case 'trainer':
+        return CardCategory.trainer;
+      case 'energy':
+        return CardCategory.energy;
+      case 'pokemon':
+      default:
+        return CardCategory.pokemon;
+    }
+  }
+}
+
+/// Normalized expansion set metadata.
+class ExpansionModel {
+  final String id;
+  final String name;
+  final String? series;
+  final String? releaseDate;
+  final int? cardCountOfficial;
+  final String? symbolUrl;
+  final String? logoUrl;
+
+  const ExpansionModel({
+    required this.id,
+    required this.name,
+    this.series,
+    this.releaseDate,
+    this.cardCountOfficial,
+    this.symbolUrl,
+    this.logoUrl,
+  });
+
+  factory ExpansionModel.fromMap(Map<String, dynamic> map) {
+    return ExpansionModel(
+      id: map['id'] as String? ?? '',
+      name: map['name'] as String? ?? '',
+      series: map['series'] as String?,
+      releaseDate: map['release_date'] as String?,
+      cardCountOfficial: (map['card_count_official'] as num?)?.toInt(),
+      symbolUrl: map['symbol_url'] as String?,
+      logoUrl: map['logo_url'] as String?,
+    );
+  }
+
+  Map<String, Object?> toMap() => {
+        'id': id,
+        'name': name,
+        'series': series,
+        'release_date': releaseDate,
+        'card_count_official': cardCountOfficial,
+        'symbol_url': symbolUrl,
+        'logo_url': logoUrl,
+      };
+}
+
 /// A single printed Pokémon TCG card (plan §7).
 ///
 /// Variants are boolean flags: not every card exists in every finish —
@@ -17,12 +82,21 @@ class CardModel {
   final String releaseDate; // ISO yyyy-MM-dd; ranking tiebreak (newer first)
   final String imagePath; // offline-relative path or https URL (seed data)
 
+  final CardCategory category;
+  final List<String> subTypes;
+  final int? hp;
+  final String expansionId;
+  final String? illustrator;
+
   final bool hasNormal;
   final bool hasHolo;
   final bool hasReverse;
   final bool hasFirstEdition;
   final bool hasPokeball;
   final bool hasMasterball;
+
+  final double priceStandard;
+  final double priceReverseHolo;
 
   const CardModel({
     required this.id,
@@ -37,16 +111,39 @@ class CardModel {
     required this.artist,
     this.releaseDate = '',
     required this.imagePath,
+    this.category = CardCategory.pokemon,
+    this.subTypes = const [],
+    this.hp,
+    this.expansionId = '',
+    this.illustrator,
     this.hasNormal = false,
     this.hasHolo = false,
     this.hasReverse = false,
     this.hasFirstEdition = false,
     this.hasPokeball = false,
     this.hasMasterball = false,
+    this.priceStandard = 2.50,
+    this.priceReverseHolo = 4.50,
   });
+
+  double priceForVariant(CardVariant variant) {
+    switch (variant) {
+      case CardVariant.reverse:
+      case CardVariant.pokeball:
+      case CardVariant.masterball:
+        return priceReverseHolo > 0 ? priceReverseHolo : priceStandard * 1.5;
+      case CardVariant.holo:
+      case CardVariant.firstEdition:
+        return priceReverseHolo > 0 ? priceReverseHolo : priceStandard * 2.0;
+      case CardVariant.normal:
+        return priceStandard;
+    }
+  }
 
   factory CardModel.fromMap(Map<String, dynamic> map) {
     int flag(String key) => (map[key] as num?)?.toInt() ?? 0;
+    double price(String key, double fallback) =>
+        (map[key] as num?)?.toDouble() ?? fallback;
     return CardModel(
       id: map['id'] as String? ?? '',
       cleanName: map['clean_name'] as String? ?? '',
@@ -60,12 +157,21 @@ class CardModel {
       artist: map['artist'] as String? ?? '',
       releaseDate: map['release_date'] as String? ?? '',
       imagePath: map['image_path'] as String? ?? '',
+      category: CardCategory.fromString(map['category'] as String?),
+      subTypes: (map['sub_types'] as String? ?? '').isNotEmpty
+          ? (map['sub_types'] as String).split(',')
+          : const [],
+      hp: (map['hp'] as num?)?.toInt(),
+      expansionId: map['expansion_id'] as String? ?? map['set_code'] as String? ?? '',
+      illustrator: map['illustrator'] as String? ?? map['artist'] as String?,
       hasNormal: flag('has_normal') == 1,
       hasHolo: flag('has_holo') == 1,
       hasReverse: flag('has_reverse') == 1,
       hasFirstEdition: flag('has_first_edition') == 1,
       hasPokeball: flag('has_pokeball') == 1,
       hasMasterball: flag('has_masterball') == 1,
+      priceStandard: price('price_standard', 2.50),
+      priceReverseHolo: price('price_reverse_holo', 4.50),
     );
   }
 
@@ -82,12 +188,19 @@ class CardModel {
         'artist': artist,
         'release_date': releaseDate,
         'image_path': imagePath,
+        'category': category.name,
+        'sub_types': subTypes.join(','),
+        'hp': hp,
+        'expansion_id': expansionId.isNotEmpty ? expansionId : setCode,
+        'illustrator': illustrator ?? artist,
         'has_normal': hasNormal ? 1 : 0,
         'has_holo': hasHolo ? 1 : 0,
         'has_reverse': hasReverse ? 1 : 0,
         'has_first_edition': hasFirstEdition ? 1 : 0,
         'has_pokeball': hasPokeball ? 1 : 0,
         'has_masterball': hasMasterball ? 1 : 0,
+        'price_standard': priceStandard,
+        'price_reverse_holo': priceReverseHolo,
       };
 
   /// One-letter set shorthand for badges, e.g. "SVI · 199/165".
@@ -159,22 +272,28 @@ enum CardVariant {
       };
 }
 
-/// One row of the personal collection: card + finish + how many copies.
+/// One row of the personal collection: card + finish + how many copies + custom value override.
 class CollectionItem {
   final String cardId;
   final CardVariant variant;
   final int count;
+  final double? customValue;
 
   const CollectionItem({
     required this.cardId,
     required this.variant,
     this.count = 1,
+    this.customValue,
   });
 
   String get key => '${cardId}_${variant.dbKey}';
 
-  CollectionItem copyWith({int? count}) =>
-      CollectionItem(cardId: cardId, variant: variant, count: count ?? this.count);
+  CollectionItem copyWith({int? count, double? customValue}) => CollectionItem(
+        cardId: cardId,
+        variant: variant,
+        count: count ?? this.count,
+        customValue: customValue ?? this.customValue,
+      );
 
   @override
   bool operator ==(Object other) =>
@@ -187,11 +306,6 @@ class CollectionItem {
 }
 
 /// One page of ranked search results for infinite-scroll lazy loading.
-///
-/// [items] is the `[offset, offset + limit)` slice of the globally
-/// ranked result set ([total] is the full ranked count), so pages
-/// never reorder mid-scroll and [hasMore] tells the UI whether to
-/// keep fetching.
 class CardPage {
   final List<CardModel> items;
   final int total;

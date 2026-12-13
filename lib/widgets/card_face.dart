@@ -5,6 +5,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import '../core/app_theme.dart';
 import '../models/card_model.dart';
 import 'foil_overlay.dart';
+import 'minimal_card_graphic.dart';
 import 'skeleton_card.dart';
 
 /// Card artwork image with graceful offline fallback.
@@ -43,49 +44,45 @@ class CardFace extends StatelessWidget {
   }
 
   Widget _image() {
-    final path = card.imagePath;
-    final isRemote = path.startsWith('http://') || path.startsWith('https://');
-    // While the tile's image downloads/decodes, show the skeleton tile
-    // (matching aspect) instead of a blank flash; errors keep the
-    // designed monogram placeholder below.
+    final assetPath = 'assets/cards/${card.id}.png';
     Widget frameBuilder(_, image, progress, _) =>
         progress == null ? image : const SkeletonCard();
-    final Image image = isRemote
-        ? Image.network(path,
-            fit: BoxFit.cover,
-            cacheWidth: thumbnail ? 360 : null,
-            gaplessPlayback: true,
-            frameBuilder: frameBuilder,
-            errorBuilder: (_, _, _) => _placeholder())
-        : Image.file(File(path),
-            fit: BoxFit.cover,
-            cacheWidth: thumbnail ? 360 : null,
-            gaplessPlayback: true,
-            frameBuilder: frameBuilder,
-            errorBuilder: (_, _, _) => _placeholder());
-    return image;
+
+    return Image.asset(
+      assetPath,
+      fit: BoxFit.cover,
+      cacheWidth: thumbnail ? 360 : null,
+      gaplessPlayback: true,
+      frameBuilder: frameBuilder,
+      errorBuilder: (_, __, ___) {
+        final path = card.imagePath;
+        final isRemote = path.startsWith('http://') || path.startsWith('https://');
+        if (isRemote) {
+          return Image.network(path,
+              fit: BoxFit.cover,
+              cacheWidth: thumbnail ? 360 : null,
+              gaplessPlayback: true,
+              frameBuilder: frameBuilder,
+              errorBuilder: (_, _, _) => _placeholder());
+        }
+        return _placeholder();
+      },
+    );
   }
 
   Widget _placeholder() {
-    return Container(
-      color: AppTheme.secondaryGrouped,
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(CupertinoIcons.photo,
-              size: 34, color: AppTheme.tertiaryLabel.withValues(alpha: 0.8)),
-          const SizedBox(height: 8),
-          Text(card.setCode,
-              style: const TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w700,
-                  color: AppTheme.secondaryLabel,
-                  letterSpacing: 1.2)),
-          const SizedBox(height: 2),
-          Text(card.number,
-              style: const TextStyle(fontSize: 12, color: AppTheme.tertiaryLabel)),
-        ],
-      ),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final w = constraints.maxWidth > 0 ? constraints.maxWidth : 140.0;
+        final h = constraints.maxHeight > 0 ? constraints.maxHeight : 196.0;
+        return MinimalTradingCard(
+          card: card,
+          variant: variant,
+          cardWidth: w,
+          cardHeight: h,
+          showOrbits: false,
+        );
+      },
     );
   }
 }

@@ -3,6 +3,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import '../core/app_theme.dart';
 import '../database/database_service.dart';
 import '../models/card_model.dart';
+import '../widgets/card_face.dart';
 import '../widgets/minimal_card_graphic.dart';
 import 'add_card_screen.dart';
 import 'card_detail_screen.dart';
@@ -28,6 +29,7 @@ class _CollectionScreenState extends State<CollectionScreen> {
   List<(CardModel, CollectionItem)> _items = const [];
   int _totalCopies = 0;
   int _uniqueCards = 0;
+  double _portfolioValue = 0.0;
   bool _loading = true;
   Object? _error;
 
@@ -42,11 +44,13 @@ class _CollectionScreenState extends State<CollectionScreen> {
       final items = await _db.ownedItems();
       final total = await _db.totalOwnedCopies();
       final unique = (await _db.ownedCardIds()).length;
+      final portfolio = await _db.totalPortfolioValue();
       if (!mounted) return;
       setState(() {
         _items = items;
         _totalCopies = total;
         _uniqueCards = unique;
+        _portfolioValue = portfolio;
         _loading = false;
         _error = null;
       });
@@ -293,20 +297,41 @@ class _CollectionScreenState extends State<CollectionScreen> {
                   ],
                 ),
                 const SizedBox(height: 8),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: const Color(0x28FFFFFF),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Text(
-                    '$_uniqueCards unique ${_uniqueCards == 1 ? 'card' : 'cards'}',
-                    style: const TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: Color(0xFFFFFFFF),
+                Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: const Color(0x28FFFFFF),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Text(
+                        '$_uniqueCards unique ${_uniqueCards == 1 ? 'card' : 'cards'}',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xFFFFFFFF),
+                        ),
+                      ),
                     ),
-                  ),
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: const Color(0x38FFD54F),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Text(
+                        AppTheme.formatCurrency(_portfolioValue),
+                        style: const TextStyle(
+                          fontFamily: '.SF Pro Display',
+                          fontSize: 12,
+                          fontWeight: FontWeight.w800,
+                          color: Color(0xFFFFEE58),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -386,13 +411,38 @@ class _CollectionScreenState extends State<CollectionScreen> {
                   child: Stack(
                     alignment: Alignment.center,
                     children: [
-                      MinimalTradingCard(
+                      CardFace(
                         card: card,
                         variant: item.variant,
-                        cardWidth: 52,
-                        cardHeight: 72,
-                        showOrbits: true,
-                        orbitRadius: 70,
+                        thumbnail: true,
+                      ),
+                      Positioned(
+                        top: 8,
+                        left: 8,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: AppTheme.surface.withValues(alpha: 0.92),
+                            borderRadius: BorderRadius.circular(8),
+                            boxShadow: const [
+                              BoxShadow(
+                                color: Color(0x14000000),
+                                blurRadius: 4,
+                                offset: Offset(0, 1),
+                              ),
+                            ],
+                          ),
+                          child: Text(
+                            AppTheme.formatCurrency(item.customValue ?? card.priceForVariant(item.variant)),
+                            style: const TextStyle(
+                              fontFamily: '.SF Pro Display',
+                              fontSize: 10,
+                              fontWeight: FontWeight.w800,
+                              color: AppTheme.brandIndigo,
+                            ),
+                          ),
+                        ),
                       ),
                       Positioned(
                         top: 8,
