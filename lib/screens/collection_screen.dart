@@ -1,0 +1,425 @@
+import 'package:cupertino_ui/cupertino_ui.dart';
+
+import '../core/app_theme.dart';
+import '../database/database_service.dart';
+import '../models/card_model.dart';
+import '../widgets/minimal_card_graphic.dart';
+import 'add_card_screen.dart';
+import 'card_detail_screen.dart';
+
+/// Screen 01: "My collection" from the Poké Vault Figma design.
+///
+/// Features:
+///  - "POKÉ VAULT" eyebrow + "My collection" title
+///  - Indigo Vault Overview banner with total cards owned, unique cards pill,
+///    and tilted stylized yellow Pokémon card graphic
+///  - "Owned cards" section header + set filter chip ("Pokémon 151")
+///  - 2-Column split tiles: pastel concentric-orbit top + white metadata footer
+///  - Pinned bottom "+ Add card" primary button leading to Screen 02
+class CollectionScreen extends StatefulWidget {
+  const CollectionScreen({super.key});
+
+  @override
+  State<CollectionScreen> createState() => _CollectionScreenState();
+}
+
+class _CollectionScreenState extends State<CollectionScreen> {
+  final DatabaseService _db = DatabaseService.instance;
+  List<(CardModel, CollectionItem)> _items = const [];
+  int _totalCopies = 0;
+  int _uniqueCards = 0;
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _reload();
+  }
+
+  Future<void> _reload() async {
+    final items = await _db.ownedItems();
+    final total = await _db.totalOwnedCopies();
+    final unique = (await _db.ownedCardIds()).length;
+    if (!mounted) return;
+    setState(() {
+      _items = items;
+      _totalCopies = total;
+      _uniqueCards = unique;
+      _loading = false;
+    });
+  }
+
+  Future<void> _openAddCard() async {
+    final result = await Navigator.of(context).push<bool>(
+      CupertinoPageRoute<bool>(builder: (_) => const AddCardScreen()),
+    );
+    if (result == true) {
+      _reload();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return CupertinoPageScaffold(
+      backgroundColor: AppTheme.background,
+      child: SafeArea(
+        child: Stack(
+          children: [
+            CustomScrollView(
+              slivers: [
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 14, 20, 8),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text('POKÉ VAULT', style: AppTheme.eyebrow),
+                        const SizedBox(height: 2),
+                        const Text('My collection', style: AppTheme.largeTitle),
+                        const SizedBox(height: 16),
+                        _buildVaultBanner(),
+                        const SizedBox(height: 22),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            const Text(
+                              'Owned cards',
+                              style: TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.w700,
+                                color: AppTheme.textPrimary,
+                              ),
+                            ),
+                            Text(
+                              'Pokémon 151',
+                              style: AppTheme.subhead.copyWith(
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                      ],
+                    ),
+                  ),
+                ),
+                if (_loading)
+                  const SliverToBoxAdapter(
+                    child: Padding(
+                      padding: EdgeInsets.only(top: 48),
+                      child: Center(child: CupertinoActivityIndicator()),
+                    ),
+                  )
+                else if (_items.isEmpty)
+                  const SliverToBoxAdapter(
+                    child: Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 32, vertical: 48),
+                      child: Column(
+                        children: [
+                          Icon(CupertinoIcons.collections,
+                              size: 54, color: AppTheme.textMuted),
+                          SizedBox(height: 14),
+                          Text('Your vault is empty', style: AppTheme.headline),
+                          SizedBox(height: 6),
+                          Text(
+                            'Tap + Add card below to log your physical Pokémon cards.',
+                            textAlign: TextAlign.center,
+                            style: AppTheme.subhead,
+                          ),
+                        ],
+                      ),
+                    ),
+                  )
+                else
+                  SliverPadding(
+                    padding: const EdgeInsets.symmetric(horizontal: 20),
+                    sliver: SliverGrid(
+                      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                        crossAxisCount: 2,
+                        crossAxisSpacing: 12,
+                        mainAxisSpacing: 12,
+                        childAspectRatio: 0.78,
+                      ),
+                      delegate: SliverChildBuilderDelegate(
+                        (context, index) {
+                          final (card, item) = _items[index];
+                          return _buildCardTile(card, item);
+                        },
+                        childCount: _items.length,
+                      ),
+                    ),
+                  ),
+                const SliverToBoxAdapter(child: SizedBox(height: 92)),
+              ],
+            ),
+            Positioned(
+              left: 20,
+              right: 20,
+              bottom: 14,
+              child: SizedBox(
+                width: double.infinity,
+                child: CupertinoButton(
+                  color: AppTheme.brandIndigo,
+                  borderRadius: BorderRadius.circular(14),
+                  padding: const EdgeInsets.symmetric(vertical: 15),
+                  onPressed: _openAddCard,
+                  child: const Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(CupertinoIcons.add, size: 19, color: Color(0xFFFFFFFF)),
+                      SizedBox(width: 8),
+                      Text(
+                        'Add card',
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFFFFFFFF),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildVaultBanner() {
+    return Container(
+      width: double.infinity,
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          colors: [Color(0xFF4138C2), Color(0xFF5148D6)],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        borderRadius: BorderRadius.circular(20),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x334138C2),
+            blurRadius: 20,
+            offset: Offset(0, 8),
+          ),
+        ],
+      ),
+      padding: const EdgeInsets.all(20),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'VAULT OVERVIEW',
+                  style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 1.4,
+                    color: Color(0xCCFFFFFF),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.baseline,
+                  textBaseline: TextBaseline.alphabetic,
+                  children: [
+                    Text(
+                      '$_totalCopies',
+                      style: const TextStyle(
+                        fontFamily: '.SF Pro Display',
+                        fontSize: 38,
+                        fontWeight: FontWeight.w800,
+                        color: Color(0xFFFFFFFF),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    const Text(
+                      'cards owned',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w500,
+                        color: Color(0xE6FFFFFF),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: const Color(0x28FFFFFF),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Text(
+                    '$_uniqueCards unique ${_uniqueCards == 1 ? 'card' : 'cards'}',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFFFFFFFF),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Transform.rotate(
+            angle: 0.14,
+            child: Container(
+              width: 68,
+              height: 92,
+              decoration: BoxDecoration(
+                color: const Color(0xFFFFD54F),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: const Color(0xFFFFF59D), width: 3),
+                boxShadow: const [
+                  BoxShadow(
+                    color: Color(0x33000000),
+                    blurRadius: 12,
+                    offset: Offset(0, 5),
+                  ),
+                ],
+              ),
+              child: Center(
+                child: Container(
+                  width: 30,
+                  height: 30,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF4138C2),
+                    shape: BoxShape.circle,
+                    border: Border.all(color: const Color(0xFFFFFFFF), width: 2),
+                  ),
+                  child: const Icon(CupertinoIcons.circle_fill,
+                      color: Color(0xFFFFEE58), size: 10),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCardTile(CardModel card, CollectionItem item) {
+    final element = ElementColors.forCard(card.cleanName);
+
+    return GestureDetector(
+      onTap: () async {
+        await Navigator.of(context).push(
+          CupertinoPageRoute<void>(
+            builder: (_) => CardDetailScreen(card: card, initialVariant: item.variant),
+          ),
+        );
+        _reload();
+      },
+      child: Container(
+        decoration: BoxDecoration(
+          color: AppTheme.surface,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: AppTheme.separator, width: 0.7),
+          boxShadow: const [
+            BoxShadow(
+              color: Color(0x0A000000),
+              blurRadius: 10,
+              offset: Offset(0, 3),
+            ),
+          ],
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // Upper pastel orbit stage + mini card + +N pill
+              Expanded(
+                child: Container(
+                  width: double.infinity,
+                  color: element.card,
+                  child: Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      MinimalTradingCard(
+                        card: card,
+                        variant: item.variant,
+                        cardWidth: 52,
+                        cardHeight: 72,
+                        showOrbits: true,
+                        orbitRadius: 70,
+                      ),
+                      Positioned(
+                        top: 8,
+                        right: 8,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 7, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: AppTheme.surface,
+                            borderRadius: BorderRadius.circular(10),
+                            boxShadow: const [
+                              BoxShadow(
+                                color: Color(0x14000000),
+                                blurRadius: 4,
+                                offset: Offset(0, 1),
+                              ),
+                            ],
+                          ),
+                          child: Text(
+                            '×${item.count}',
+                            style: const TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: AppTheme.textPrimary,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              // Lower white footer
+              Padding(
+                padding: const EdgeInsets.fromLTRB(11, 9, 10, 10),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            card.displayName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w700,
+                              color: AppTheme.textPrimary,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            '#${card.number} · ${item.variant == CardVariant.normal ? 'Standard' : item.variant.label}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 11,
+                              color: AppTheme.textSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const Icon(CupertinoIcons.chevron_right,
+                        size: 14, color: AppTheme.textMuted),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

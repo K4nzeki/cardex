@@ -1,0 +1,84 @@
+import 'package:cupertino_ui/cupertino_ui.dart';
+
+import 'core/app_theme.dart';
+import 'screens/browse_screen.dart';
+import 'screens/collection_screen.dart';
+
+void main() {
+  runApp(const CardexApp());
+}
+
+/// Cardex — offline physical Pokémon card binder (plan §10: iPhone look).
+///
+/// A native-feeling Cupertino shell: large-title navigation, tab bar and
+/// grouped lists, over a local SQLite + FTS5 catalog.
+class CardexApp extends StatelessWidget {
+  const CardexApp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return const CupertinoApp(
+      title: 'Cardex',
+      debugShowCheckedModeBanner: false,
+      theme: AppTheme.cupertino,
+      home: RootTabs(),
+    );
+  }
+}
+
+class RootTabs extends StatefulWidget {
+  const RootTabs({super.key});
+
+  @override
+  State<RootTabs> createState() => _RootTabsState();
+}
+
+class _RootTabsState extends State<RootTabs> {
+  int _index = 0;
+
+  static const _pages = [BrowseScreen(), CollectionScreen()];
+
+  @override
+  Widget build(BuildContext context) {
+    return CupertinoPageScaffold(
+      backgroundColor: AppTheme.groupedBackground,
+      child: Column(
+        children: [
+          Expanded(
+            child: IndexedStack(index: _index, children: _pages),
+          ),
+          Container(
+            decoration: const BoxDecoration(
+              color: AppTheme.barSurface,
+              border: Border(
+                top: BorderSide(color: AppTheme.separator, width: 0.5),
+              ),
+            ),
+            child: SafeArea(
+              top: false,
+              child: CupertinoTabBar(
+                backgroundColor: AppTheme.barSurface,
+                activeColor: AppTheme.systemPurple,
+                inactiveColor: AppTheme.tertiaryLabel,
+                currentIndex: _index,
+                onTap: (i) => setState(() => _index = i),
+                items: const [
+                  BottomNavigationBarItem(
+                    icon: Icon(CupertinoIcons.rectangle_grid_3x2),
+                    activeIcon: Icon(CupertinoIcons.rectangle_grid_3x2_fill),
+                    label: 'Browse',
+                  ),
+                  BottomNavigationBarItem(
+                    icon: Icon(CupertinoIcons.collections),
+                    activeIcon: Icon(CupertinoIcons.collections_solid),
+                    label: 'Collection',
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

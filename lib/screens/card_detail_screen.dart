@@ -1,0 +1,310 @@
+import 'package:cupertino_ui/cupertino_ui.dart';
+
+import '../core/app_theme.dart';
+import '../database/database_service.dart';
+import '../models/card_model.dart';
+import '../widgets/foil_overlay.dart';
+import '../widgets/minimal_card_graphic.dart';
+
+/// Screens 03–06: "Card details" from the Poké Vault Figma design.
+///
+/// Upper pastel element-tinted hero stage with concentric orbit rings and an
+/// interactive foil-tilting trading card graphic; lower warm-cream sheet with
+/// set eyebrow, bold Pokémon title, and grouped "In your collection" table.
+class CardDetailScreen extends StatefulWidget {
+  final CardModel card;
+  final CardVariant? initialVariant;
+
+  const CardDetailScreen({
+    super.key,
+    required this.card,
+    this.initialVariant,
+  });
+
+  @override
+  State<CardDetailScreen> createState() => _CardDetailScreenState();
+}
+
+class _CardDetailScreenState extends State<CardDetailScreen> {
+  final DatabaseService _db = DatabaseService.instance;
+  late CardVariant _variant;
+  Map<String, int> _counts = const {};
+  bool _loaded = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _variant = widget.initialVariant ?? CardVariant.defaultFor(widget.card);
+    _reload();
+  }
+
+  Future<void> _reload() async {
+    final counts = await _db.collectionCounts();
+    if (!mounted) return;
+    setState(() {
+      _counts = counts;
+      _loaded = true;
+    });
+  }
+
+  int get _owned => _counts['${widget.card.id}_${_variant.dbKey}'] ?? 0;
+
+  Future<void> _change(int delta) async {
+    if (delta > 0) {
+      await _db.addCopy(widget.card.id, _variant);
+    } else {
+      await _db.removeCopy(widget.card.id, _variant);
+    }
+    await _reload();
+  }
+
+  String _variantLabel(CardVariant v) =>
+      v == CardVariant.normal ? 'Standard' : v.label;
+
+  @override
+  Widget build(BuildContext context) {
+    final card = widget.card;
+    final element = ElementColors.forCard(card.cleanName);
+    final variants = CardVariant.availableOn(card);
+
+    return CupertinoPageScaffold(
+      backgroundColor: AppTheme.background,
+      child: Column(
+        children: [
+          // Top tinted hero stage (Figma 03–06)
+          Container(
+            width: double.infinity,
+            color: element.card,
+            child: SafeArea(
+              bottom: false,
+              child: Column(
+                children: [
+                  // Transparent custom header bar over pastel background
+                  Padding(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    child: Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: CupertinoButton(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 8, vertical: 6),
+                            onPressed: () => Navigator.of(context).pop(),
+                            child: const Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(CupertinoIcons.chevron_left,
+                                    size: 19, color: AppTheme.brandIndigo),
+                                SizedBox(width: 2),
+                                Text('Collection',
+                                    style: TextStyle(
+                                        color: AppTheme.brandIndigo,
+                                        fontSize: 16,
+                                        fontWeight: FontWeight.w500)),
+                              ],
+                            ),
+                          ),
+                        ),
+                        const Text('Card details',
+                            style: TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w700,
+                                color: AppTheme.textPrimary)),
+                      ],
+                    ),
+                  ),
+                  SizedBox(
+                    height: 280,
+                    child: Center(
+                      child: Hero(
+                        tag: 'card-${card.id}',
+                        child: TiltCard(
+                          variant: _variant,
+                          borderRadius: 16,
+                          child: MinimalTradingCard(
+                            card: card,
+                            variant: _variant,
+                            cardWidth: 136,
+                            cardHeight: 190,
+                            showOrbits: true,
+                            orbitRadius: 136,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+
+          // Lower metadata & collection sheet
+          Expanded(
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(20, 20, 20, 28),
+              children: [
+                Text(card.setName.toUpperCase(), style: AppTheme.eyebrow),
+                const SizedBox(height: 4),
+                Text(card.displayName, style: AppTheme.largeTitle),
+                const SizedBox(height: 18),
+
+                // Finish switcher (only finishes that exist on this card)
+                if (variants.length > 1) ...[
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final v in variants)
+                        CupertinoButton(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 14, vertical: 7),
+                          color: v == _variant
+                              ? AppTheme.brandIndigo
+                              : AppTheme.surface,
+                          borderRadius: BorderRadius.circular(16),
+                          onPressed: () => setState(() => _variant = v),
+                          child: Text(
+                            _variantLabel(v),
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color: v == _variant
+                                  ? AppTheme.textWhite
+                                  : AppTheme.textPrimary,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 18),
+                ],
+
+                const Text('In your collection', style: AppTheme.headline),
+                const SizedBox(height: 10),
+
+                // Grouped white details card matching Figma 03–06
+                Container(
+                  decoration: AppTheme.cardSurface(radius: 16),
+                  child: Column(
+                    children: [
+                      _row('Set', card.setName),
+                      _hairline(),
+                      _row('Collector number', card.number),
+                      _hairline(),
+                      _row('Variant', _variantLabel(_variant)),
+                      _hairline(),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 16, vertical: 12),
+                        child: Row(
+                          children: [
+                            const Expanded(
+                              child: Text('Quantity owned',
+                                  style: AppTheme.subhead),
+                            ),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 10, vertical: 4),
+                              decoration: BoxDecoration(
+                                color: AppTheme.brandIndigoMuted,
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Text(
+                                _loaded
+                                    ? '$_owned ${_owned == 1 ? 'copy' : 'copies'}'
+                                    : '–',
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppTheme.brandIndigo,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 14),
+
+                // Stepper card to add / remove physical copies
+                Container(
+                  decoration: AppTheme.cardSurface(radius: 16),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                  child: Row(
+                    children: [
+                      const Expanded(
+                        child: Text('Adjust copies', style: AppTheme.headline),
+                      ),
+                      CupertinoButton(
+                        padding: EdgeInsets.zero,
+                        minimumSize: const Size(40, 40),
+                        onPressed: _owned > 0 ? () => _change(-1) : null,
+                        child: Icon(
+                          CupertinoIcons.minus_circled,
+                          size: 28,
+                          color: _owned > 0
+                              ? AppTheme.brandIndigo
+                              : AppTheme.textMuted,
+                        ),
+                      ),
+                      SizedBox(
+                        width: 40,
+                        child: Text(
+                          _loaded ? '$_owned' : '–',
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w700,
+                            color: AppTheme.textPrimary,
+                          ),
+                        ),
+                      ),
+                      CupertinoButton(
+                        padding: EdgeInsets.zero,
+                        minimumSize: const Size(40, 40),
+                        onPressed: () => _change(1),
+                        child: const Icon(
+                          CupertinoIcons.add_circled_solid,
+                          size: 28,
+                          color: AppTheme.brandIndigo,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _row(String label, String value) => Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+        child: Row(
+          children: [
+            Expanded(child: Text(label, style: AppTheme.subhead)),
+            Text(
+              value,
+              style: const TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w600,
+                color: AppTheme.textPrimary,
+              ),
+            ),
+          ],
+        ),
+      );
+
+  Widget _hairline() => Container(
+        height: 0.5,
+        margin: const EdgeInsets.only(left: 16),
+        color: AppTheme.separator,
+      );
+}
