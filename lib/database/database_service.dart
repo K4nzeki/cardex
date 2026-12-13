@@ -4,6 +4,13 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
+// On Android the platform SQLite often ships without FTS5 (observed on
+// RMX3760: "no such module: fts5"), which made the whole catalog fail to
+// load. package:sqlite3 bundles its own SQLite with FTS5 enabled, so on
+// Android (and desktop) we open via the FFI factory instead of the
+// platform channel. iOS keeps the platform factory (FTS5 is present).
+import 'package:sqflite_common_ffi/sqflite_ffi.dart'
+    if (dart.library.html) 'database_factory_stub.dart' as ffi_factory;
 
 import '../core/query_parser.dart';
 import '../core/ranking.dart';
@@ -46,36 +53,59 @@ class DatabaseService {
     });
   }
 
+  /// The bundled-sqlite3 FFI factory (FTS5-capable). On Android the
+  /// platform SQLite may lack FTS5 entirely, so we never use it there.
+  static DatabaseFactory _ffiFactory() => ffi_factory.databaseFactoryFfi;
+
+  static bool get _useFfiFactory =>
+      !kIsWeb && (Platform.isAndroid || isDesktop);
+
   Future<Database> _open() async {
-    final factory = debugDatabaseFactory;
-    if (factory != null) {
-      // ignore: avoid_print
-      final db = await factory.openDatabase(inMemoryDatabasePath,
+    final debugFactory = debugDatabaseFactory;
+    if (debugFactory != null) {
+      return debugFactory.openDatabase(inMemoryDatabasePath,
           options: OpenDatabaseOptions(
               version: _schemaVersion, onCreate: _createSchema));
-      // ignore: avoid_print
-      return db;
     }
     final dir = await getApplicationDocumentsDirectory();
-    return openDatabase(
-      p.join(dir.path, 'cardex.db'),
+    final path = p.join(dir.path, 'cardex.db');
+    final options = OpenDatabaseOptions(
       version: _schemaVersion,
       onCreate: _createSchema,
       onUpgrade: _onUpgrade,
       onOpen: _ensureSeeded,
     );
+    if (_useFfiFactory) {
+      return _ffiFactory().openDatabase(path, options: options);
+    }
+    return openDatabase(path, options: options);
+  }
+
+  /// True when the FTS5 virtual table exists on this device. Some
+  /// Android SQLite builds lack FTS5; search then falls back to LIKE
+  /// (see [_ftsAvailable]) instead of failing the whole catalog.
+  bool _ftsOk = false;
+  bool get ftsAvailable => _ftsOk;
+
+  Future<void> _createFts(Database db) async {
+    try {
+      await db.execute(_ftsDdl);
+      _ftsOk = true;
+    } on DatabaseException {
+      _ftsOk = false;
+    }
   }
 
   Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
     await db.execute(_cardsDdl);
-    await db.execute(_ftsDdl);
+    await _createFts(db);
     await db.execute(_collectionDdl);
     await _insertSeed(db);
   }
 
   Future<void> _createSchema(Database db, int version) async {
     await db.execute(_cardsDdl);
-    await db.execute(_ftsDdl);
+    await _createFts(db);
     await db.execute(_collectionDdl);
     await _insertSeed(db);
   }
@@ -141,15 +171,17 @@ class DatabaseService {
       added++;
       batch.insert('cards', card.toMap(),
           conflictAlgorithm: ConflictAlgorithm.ignore);
-      batch.insert('cards_fts', {
-        'card_id': card.id,
-        'name': card.displayName,
-        'set_name': card.setName,
-        'set_code': card.setCode,
-        'number': card.number,
-        'artist': card.artist,
-        'rarity': card.rarity,
-      });
+      if (_ftsOk) {
+        batch.insert('cards_fts', {
+          'card_id': card.id,
+          'name': card.displayName,
+          'set_name': card.setName,
+          'set_code': card.setCode,
+          'number': card.number,
+          'artist': card.artist,
+          'rarity': card.rarity,
+        });
+      }
     }
     if (added > 0) {
       await batch.commit(noResult: true);
@@ -316,6 +348,7 @@ class DatabaseService {
 
   Future<List<CardModel>> _ftsSearch(Database db, ParsedQuery parsed,
       {required int limit}) async {
+    if (!_ftsOk) return const [];
     final match = parsed.ftsMatch;
     final where = <String>[];
     final args = <Object?>[];

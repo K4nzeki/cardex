@@ -29,6 +29,7 @@ class _CollectionScreenState extends State<CollectionScreen> {
   int _totalCopies = 0;
   int _uniqueCards = 0;
   bool _loading = true;
+  Object? _error;
 
   @override
   void initState() {
@@ -37,16 +38,25 @@ class _CollectionScreenState extends State<CollectionScreen> {
   }
 
   Future<void> _reload() async {
-    final items = await _db.ownedItems();
-    final total = await _db.totalOwnedCopies();
-    final unique = (await _db.ownedCardIds()).length;
-    if (!mounted) return;
-    setState(() {
-      _items = items;
-      _totalCopies = total;
-      _uniqueCards = unique;
-      _loading = false;
-    });
+    try {
+      final items = await _db.ownedItems();
+      final total = await _db.totalOwnedCopies();
+      final unique = (await _db.ownedCardIds()).length;
+      if (!mounted) return;
+      setState(() {
+        _items = items;
+        _totalCopies = total;
+        _uniqueCards = unique;
+        _loading = false;
+        _error = null;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e;
+        _loading = false;
+      });
+    }
   }
 
   Future<void> _openAddCard() async {
@@ -108,6 +118,42 @@ class _CollectionScreenState extends State<CollectionScreen> {
                     child: Padding(
                       padding: EdgeInsets.only(top: 48),
                       child: Center(child: CupertinoActivityIndicator()),
+                    ),
+                  )
+                else if (_error != null)
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 32, vertical: 48),
+                      child: Column(
+                        children: [
+                          const Icon(CupertinoIcons.exclamationmark_circle,
+                              size: 54, color: AppTheme.textMuted),
+                          const SizedBox(height: 14),
+                          const Text('Could not load your vault',
+                              style: AppTheme.headline),
+                          const SizedBox(height: 6),
+                          const Text(
+                            'The database failed to open. Tap retry to try again.',
+                            textAlign: TextAlign.center,
+                            style: AppTheme.subhead,
+                          ),
+                          const SizedBox(height: 16),
+                          CupertinoButton(
+                            color: AppTheme.brandIndigo,
+                            borderRadius: BorderRadius.circular(12),
+                            onPressed: () {
+                              setState(() {
+                                _loading = true;
+                                _error = null;
+                              });
+                              _reload();
+                            },
+                            child: const Text('Retry',
+                                style: TextStyle(color: Color(0xFFFFFFFF))),
+                          ),
+                        ],
+                      ),
                     ),
                   )
                 else if (_items.isEmpty)

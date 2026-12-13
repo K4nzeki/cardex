@@ -34,6 +34,7 @@ class _BrowseScreenState extends State<BrowseScreen> {
   bool _hasMore = false;
   int _total = 0;
   String _query = '';
+  Object? _error;
 
   final ScrollController _scrollController = ScrollController();
 
@@ -82,19 +83,31 @@ class _BrowseScreenState extends State<BrowseScreen> {
   Future<void> _search(String query) async {
     final seq = ++_searchSeq;
     if (!mounted || seq != _searchSeq) return;
-    final page = await _db.searchCardsPaged(query,
-        variant: _variant, offset: 0, limit: _pageSize);
-    final counts = await _db.collectionCounts();
-    if (!mounted || seq != _searchSeq) return;
-    setState(() {
-      _query = query;
-      _cards = page.items;
-      _total = page.total;
-      _hasMore = page.hasMore;
-      _counts = counts;
-      _loading = false;
-      _loadingMore = false;
-    });
+    try {
+      final page = await _db.searchCardsPaged(query,
+          variant: _variant, offset: 0, limit: _pageSize);
+      final counts = await _db.collectionCounts();
+      if (!mounted || seq != _searchSeq) return;
+      setState(() {
+        _query = query;
+        _cards = page.items;
+        _total = page.total;
+        _hasMore = page.hasMore;
+        _counts = counts;
+        _loading = false;
+        _loadingMore = false;
+        _error = null;
+      });
+    } catch (e) {
+      if (!mounted || seq != _searchSeq) return;
+      setState(() {
+        _error = e;
+        _cards = const [];
+        _loading = false;
+        _loadingMore = false;
+      });
+      return;
+    }
     // Short result sets may not fill the viewport: keep paging until
     // the grid overflows or results run out.
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -112,17 +125,22 @@ class _BrowseScreenState extends State<BrowseScreen> {
     if (_loadingMore || !_hasMore || _loading) return;
     final seq = _searchSeq;
     setState(() => _loadingMore = true);
-    final page = await _db.searchCardsPaged(_query,
-        variant: _variant, offset: _cards.length, limit: _pageSize);
-    final counts = await _db.collectionCounts();
-    if (!mounted || seq != _searchSeq) return;
-    setState(() {
-      _cards = [..._cards, ...page.items];
-      _total = page.total;
-      _hasMore = page.hasMore;
-      _counts = counts;
-      _loadingMore = false;
-    });
+    try {
+      final page = await _db.searchCardsPaged(_query,
+          variant: _variant, offset: _cards.length, limit: _pageSize);
+      final counts = await _db.collectionCounts();
+      if (!mounted || seq != _searchSeq) return;
+      setState(() {
+        _cards = [..._cards, ...page.items];
+        _total = page.total;
+        _hasMore = page.hasMore;
+        _counts = counts;
+        _loadingMore = false;
+      });
+    } catch (_) {
+      if (!mounted || seq != _searchSeq) return;
+      setState(() => _loadingMore = false);
+    }
   }
 
   Future<void> _open(CardModel card) async {
@@ -210,6 +228,41 @@ class _BrowseScreenState extends State<BrowseScreen> {
             const SliverPadding(
               padding: EdgeInsets.symmetric(horizontal: 16),
               sliver: SliverToBoxAdapter(child: SkeletonGrid()),
+            )
+          else if (_error != null)
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.only(top: 72, left: 32, right: 32),
+                child: Column(
+                  children: [
+                    Icon(CupertinoIcons.exclamationmark_circle,
+                        size: 44, color: AppTheme.tertiaryLabel),
+                    const SizedBox(height: 12),
+                    const Text('Could not load cards', style: AppTheme.headline),
+                    const SizedBox(height: 6),
+                    const Text(
+                      'The catalog database failed to open. '
+                      'Tap retry to try again.',
+                      textAlign: TextAlign.center,
+                      style: AppTheme.subhead,
+                    ),
+                    const SizedBox(height: 16),
+                    CupertinoButton(
+                      color: AppTheme.systemPurple,
+                      borderRadius: BorderRadius.circular(12),
+                      onPressed: () {
+                        setState(() {
+                          _loading = true;
+                          _error = null;
+                        });
+                        _search(_query);
+                      },
+                      child: const Text('Retry',
+                          style: TextStyle(color: Color(0xFFFFFFFF))),
+                    ),
+                  ],
+                ),
+              ),
             )
           else if (_cards.isEmpty)
             SliverToBoxAdapter(
