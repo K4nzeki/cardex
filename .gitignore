@@ -12,6 +12,10 @@
 .swiftpm/
 migrate_working_dir/
 
+# Local cache and output directories
+tools/.cache/
+tools/out/
+
 # IntelliJ related
 *.iml
 *.ipr
@@ -46,3 +50,8 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
+
+# Cardex image pipeline tools
+tools/.cache/
+tools/out/
+

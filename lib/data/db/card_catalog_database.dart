@@ -5,7 +5,8 @@ import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart'
-    if (dart.library.html) '../../database/database_factory_stub.dart' as ffi_factory;
+    if (dart.library.html) '../../database/database_factory_stub.dart'
+    as ffi_factory;
 
 /// The bundled read-only catalog: `assets/database/card_catalog.db` plus
 /// `assets/database/card_catalog.version` (see `tools/build_card_catalog.py`).
@@ -59,8 +60,10 @@ class CardCatalogDatabase {
     final debugPath = debugDatabasePath;
     if (debugFactory != null || debugPath != null) {
       final factory = debugFactory ?? _ffiFactory();
-      return factory.openDatabase(debugPath ?? inMemoryDatabasePath,
-          options: OpenDatabaseOptions(readOnly: true));
+      return factory.openDatabase(
+        debugPath ?? inMemoryDatabasePath,
+        options: OpenDatabaseOptions(readOnly: true),
+      );
     }
 
     final databasesDir = await getDatabasesPath();
@@ -78,8 +81,9 @@ class CardCatalogDatabase {
   Future<void> _copyAssetIfStale(String databasesDir, String path) async {
     final stampPath = p.join(databasesDir, '$dbFileName.version');
     final bundledVersion = (await _loadAssetVersion()).trim();
-    final copiedVersion =
-        await File(stampPath).readAsString().catchError((_) => '');
+    final copiedVersion = await File(stampPath)
+        .readAsString()
+        .catchError((_) => '');
     final target = File(path);
     if (bundledVersion.isNotEmpty &&
         bundledVersion == copiedVersion.trim() &&
@@ -100,6 +104,19 @@ class CardCatalogDatabase {
     } catch (_) {
       return '';
     }
+  }
+
+  /// Returns the `image_url` for a card given its ID, or null if unknown.
+  Future<String?> imageUrlForCardId(String id) async {
+    final db = await database;
+    final row = await db.query(
+      'cards',
+      columns: ['image_url'],
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+    if (row.isEmpty) return null;
+    return row.first['image_url'] as String?;
   }
 
   /// Closes and forgets the cached handle (tests).

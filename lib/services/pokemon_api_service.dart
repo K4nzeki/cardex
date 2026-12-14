@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import '../data/db/card_catalog_database.dart';
 import '../database/database_service.dart';
 import '../models/card_model.dart';
 
@@ -23,7 +24,8 @@ class PokemonApiService {
 
     try {
       final uri = Uri.parse(
-          'https://api.tcgdex.net/v2/en/cards?name=${Uri.encodeComponent(clean)}');
+        'https://api.tcgdex.net/v2/en/cards?name=${Uri.encodeComponent(clean)}',
+      );
       final req = await _client.getUrl(uri);
       req.headers.set('User-Agent', 'CardexApp/1.0');
       final resp = await req.close();
@@ -71,12 +73,20 @@ class PokemonApiService {
       final setCode = (setMap['id'] as String? ?? 'TCG').toUpperCase();
       final setName = setMap['name'] as String? ?? 'Pokémon TCG';
       final cardCount = setMap['cardCount'] as Map<String, dynamic>? ?? {};
-      final total = (cardCount['official'] as num?)?.toInt() ??
+      final total =
+          (cardCount['official'] as num?)?.toInt() ??
           (cardCount['total'] as num?)?.toInt() ??
           100;
       final numberFormatted = '$localId/$total';
       final imageBase = json['image'] as String? ?? '';
-      final imagePath = imageBase.isNotEmpty ? '$imageBase/high.png' : '';
+
+      String? catalogUrl;
+      try {
+        catalogUrl = await CardCatalogDatabase.instance.imageUrlForCardId(id);
+      } catch (_) {
+        catalogUrl = null;
+      }
+      final imagePath = chooseImagePath(catalogUrl, imageBase);
 
       final variantsMap = json['variants'] as Map<String, dynamic>? ?? {};
       final hasNormal = variantsMap['normal'] == true;
@@ -108,4 +118,13 @@ class PokemonApiService {
       return null;
     }
   }
+}
+
+/// Pure helper to choose the image path: prefers a non-empty catalog URL,
+/// otherwise falls back to the TCGdex high.webp URL (or empty string).
+String chooseImagePath(String? catalogUrl, String imageBase) {
+  if (catalogUrl != null && catalogUrl.isNotEmpty) {
+    return catalogUrl;
+  }
+  return imageBase.isNotEmpty ? '$imageBase/high.webp' : '';
 }

@@ -51,9 +51,22 @@ Master Ball watermarks for 151-style cards, gold sheen + banner for
 - One bundled SQLite catalog, `assets/database/card_catalog.db`
   (+ `.version`), built from TCGdex by `tools/build_card_catalog.py`.
   Tables: `expansions` (incl. printed `set_code`), `cards`
-  (incl. `types` JSON, `image_url`, perceptual fingerprints),
-  `card_ngrams` for typo search. Pictures are NOT bundled — tiles
-  load `image_url` (`.../high.webp`) over the network.
+  (incl. `types` JSON, `image_url`, `image_source`, perceptual
+  fingerprints), `card_ngrams` for typo search. Pictures are NOT
+  bundled in the app — tiles load `image_url` over the network.
+- **Card images now come from the owner's own storage.** The builder
+  downloads every card image once (TCGdex `high.webp` first, then the
+  `pokemon-tcg-data` fallback `images.large`/`images.small` matched on
+  set + card number, then a shared generated placeholder) into
+  `tools/out/card_images/<card id>.webp` and stores
+  `image_url = <image-base-url>/<card id>.webp` (or
+  `<image-base-url>/placeholder.webp` for leftovers) plus
+  `image_source` (`tcgdex` / `pokemontcg` / `placeholder`). Leftovers
+  (e.g. Unown letter cards, TCG Pocket sets, odd promos with no image
+  in either source) share the one `placeholder.webp` — that is expected.
+  **`tools/out/card_images/` must be uploaded to the storage at
+  `--image-base-url`** (it is git-ignored; never commit it, the fallback
+  clone in `tools/.cache/`, or a second image database).
 - Your copies live in a separate writable store (`collection` table);
   catalog queries go through `CardCatalogDatabase` /
   `CardCatalogMatcher`.
@@ -62,10 +75,31 @@ Rebuild / verify the catalog:
 
 ```bash
 pip install numpy pillow
-python3 tools/build_card_catalog.py --output assets/database/card_catalog.db --workers 8
+# one-time: shallow-clone the image-fallback data (git-ignored)
+git clone --depth 1 https://github.com/PokemonTCG/pokemon-tcg-data.git tools/.cache/pokemon-tcg-data
+# full build (--image-base-url is REQUIRED: the public URL your uploaded
+# images will be served from, e.g. https://my-bucket.example.com/cards;
+# test runs may use https://example.invalid/cards). Re-running is resumable:
+# images already in --images-dir are reused, not re-downloaded.
+python3 tools/build_card_catalog.py --output assets/database/card_catalog.db --workers 8 --image-base-url https://my-bucket.example.com/cards --images-dir tools/out/card_images
+# optional: set-match report only (writes tools/out/match_report.json)
+python3 tools/build_card_catalog.py --output assets/database/card_catalog.db --match-report-only
 python3 tools/verify_catalog.py   # ~100 random cards vs live TCGdex
 git lfs pull --include="assets/database/*.db"   # if the .db is a pointer
 ```
+
+### Going live with images
+
+1. Upload everything in `tools/out/card_images/` (including
+   `placeholder.webp`) to your storage.
+2. Point the bundled DB at that storage — no rebuild needed:
+   `python3 tools/set_image_base_url.py --new-base-url <real URL>`
+3. Verify the upload: `python3 tools/verify_images.py --remote`
+   (local-only mode without `--remote` just checks the files exist).
+4. Build the app.
+
+Cards newer than the bundled catalog fall back to the TCGdex CDN
+(`.../high.webp`) until the next catalog rebuild.
 
 ## Run
 
@@ -76,5 +110,5 @@ flutter test   # parser/ranking units + FTS5 integration + widget smoke
 ```
 
 > Card artwork is not bundled: the app loads each card's
-> `image_url` (TCGdex CDN) over the network, with a designed
-> fallback while/when it is unavailable.
+> `image_url` (the owner's storage, e.g. `.../<card id>.webp`) over
+> the network, with a designed fallback while/when it is unavailable.
