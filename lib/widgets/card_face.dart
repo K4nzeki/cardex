@@ -2,17 +2,17 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 
 import '../core/app_theme.dart';
 import '../models/card_model.dart';
+import '../services/offline_image_store.dart';
 import 'foil_overlay.dart';
 import 'minimal_card_graphic.dart';
 import 'skeleton_card.dart';
 
-/// Card artwork image from the catalog `image_url` (TCGdex CDN).
+/// Card artwork image, local-first: offline pack file → network URL →
+/// designed fallback (set code + number monogram).
 ///
-/// Pictures are not bundled as files (plan.md §4): the tile shows the
-/// network photo with a skeleton placeholder while loading, and a
-/// designed fallback (set code + number monogram) when the image is
-/// missing or the fetch fails offline — the grid never shows
-/// broken-image chrome.
+/// Pictures are not bundled as files (plan.md §4): when no offline
+/// file exists the tile shows the network photo with a skeleton
+/// placeholder while loading. The grid never shows broken-image chrome.
 class CardFace extends StatelessWidget {
   final CardModel card;
   final CardVariant variant;
@@ -38,26 +38,45 @@ class CardFace extends StatelessWidget {
       variant: variant,
       tilt: tilt,
       intensity: foilIntensity,
-      child: _image(),
+      child: ValueListenableBuilder<int>(
+        valueListenable: OfflineImageStore.instance.revision,
+        builder: (_, _, _) => _image(),
+      ),
+    );
+  }
+
+  Widget _networkImage(String path) {
+    Widget frameBuilder(_, image, progress, _) =>
+        progress == null ? image : const SkeletonCard();
+
+    return Image.network(
+      path,
+      fit: BoxFit.cover,
+      cacheWidth: thumbnail ? 360 : null,
+      gaplessPlayback: true,
+      frameBuilder: frameBuilder,
+      errorBuilder: (_, _, _) => _placeholder(),
     );
   }
 
   Widget _image() {
     final path = card.imagePath;
-    Widget frameBuilder(_, image, progress, _) =>
-        progress == null ? image : const SkeletonCard();
+    if (path.isEmpty) return _placeholder();
 
-    if (path.isNotEmpty) {
-      return Image.network(
-        path,
+    final file = OfflineImageStore.instance.fileForUrl(path);
+    if (file != null) {
+      Widget frameBuilder(_, image, progress, _) =>
+          progress == null ? image : const SkeletonCard();
+      return Image.file(
+        file,
         fit: BoxFit.cover,
         cacheWidth: thumbnail ? 360 : null,
         gaplessPlayback: true,
         frameBuilder: frameBuilder,
-        errorBuilder: (_, _, _) => _placeholder(),
+        errorBuilder: (_, _, _) => _networkImage(path),
       );
     }
-    return _placeholder();
+    return _networkImage(path);
   }
 
   Widget _placeholder() {
@@ -91,12 +110,21 @@ class OwnedBadge extends StatelessWidget {
         color: AppTheme.systemPurple.withValues(alpha: 0.92),
         borderRadius: BorderRadius.circular(9),
         boxShadow: const [
-          BoxShadow(color: Color(0x66000000), blurRadius: 4, offset: Offset(0, 1)),
+          BoxShadow(
+            color: Color(0x66000000),
+            blurRadius: 4,
+            offset: Offset(0, 1),
+          ),
         ],
       ),
-      child: Text('×$count',
-          style: const TextStyle(
-              fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFFFFFFFF))),
+      child: Text(
+        '×$count',
+        style: const TextStyle(
+          fontSize: 11,
+          fontWeight: FontWeight.w700,
+          color: Color(0xFFFFFFFF),
+        ),
+      ),
     );
   }
 }

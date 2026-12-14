@@ -90,8 +90,7 @@ git lfs pull --include="assets/database/*.db"   # if the .db is a pointer
 
 ### Going live with images
 
-1. Upload everything in `tools/out/card_images/` (including
-   `placeholder.webp`) to your storage.
+1. Upload everything in `tools/out/card_images/` (including `placeholder.webp`) to your storage.
 2. Point the bundled DB at that storage — no rebuild needed:
    `python3 tools/set_image_base_url.py --new-base-url <real URL>`
 3. Verify the upload: `python3 tools/verify_images.py --remote`
@@ -100,6 +99,46 @@ git lfs pull --include="assets/database/*.db"   # if the .db is a pointer
 
 Cards newer than the bundled catalog fall back to the TCGdex CDN
 (`.../high.webp`) until the next catalog rebuild.
+
+### Offline image pack
+
+To enable completely offline image loading, import a pre-built image pack (zip file) in the app settings:
+
+1. **Build the pack:**
+   ```bash
+   # Build a zip pack from tools/out/card_images/ (default)
+   python3 tools/make_image_pack.py --out-dir tools/out/packs
+   ```
+2. **Distribute:** Upload the generated zip(s) to a GitHub Release or similar.
+3. **Import:** In the app, go to Settings → "Offline images" → "Import from file" (file picker) or "Download pack" (paste URL).
+
+> Note: Offline image files are stored in app-specific storage. Importing large zips (~2GB) requires enough free device space and takes time to extract; if interrupted, no partial files are kept.
+
+
+### Offline image pack
+
+Card data is offline, but network images need connectivity. An optional
+**offline image pack** (a zip of `.webp` files) can be imported on-device;
+after import, card photos load from local disk first (local file →
+network URL → fallback), so the app works fully offline.
+
+Build the pack (stored uncompressed, split at ≤1.8 GiB per part):
+
+```bash
+python3 tools/make_image_pack.py          # tools/out/packs/cardex-images-v1*.zip + SHA256SUMS.txt
+python3 tools/make_image_pack.py --max-files 50   # small test pack
+```
+
+Upload the parts to a **GitHub Release** (2 GiB per-asset limit; the
+full v1 pack is a single ~1.75 GiB zip at current counts). In the app:
+**Settings → Offline images → Import from file** (file picker, one part
+at a time — import *all* parts) or **Download pack** (paste the release
+URL; redirects are followed, the zip is deleted after import). Needs
+free space about twice the pack size while importing.
+
+> A **private** repo's release assets cannot be downloaded in-app
+> without authentication (GitHub requires a token) — use the file
+> picker for private releases; in-app download works for public URLs.
 
 ## Run
 

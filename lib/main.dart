@@ -1,14 +1,20 @@
+import 'package:cardex/services/offline_image_store.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 
 import 'core/app_theme.dart';
 import 'screens/browse_screen.dart';
 import 'screens/collection_screen.dart';
+import 'screens/settings_screen.dart';
 
-void main() {
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await OfflineImageStore.instance.init();
   runApp(const CardexApp());
 }
 
 /// Cardex — offline physical Pokémon card binder (plan §10: iPhone look).
+// ...existing code...
+
 ///
 /// A native-feeling Cupertino shell: large-title navigation, tab bar and
 /// grouped lists, over a local SQLite + FTS5 catalog.
@@ -36,7 +42,7 @@ class RootTabs extends StatefulWidget {
 class _RootTabsState extends State<RootTabs> {
   int _index = 0;
 
-  static const _pages = [BrowseScreen(), CollectionScreen()];
+  static const _pages = [BrowseScreen(), CollectionScreen(), SettingsScreen()];
 
   @override
   Widget build(BuildContext context) {
@@ -72,6 +78,11 @@ class _RootTabsState extends State<RootTabs> {
                     icon: Icon(CupertinoIcons.collections),
                     activeIcon: Icon(CupertinoIcons.collections_solid),
                     label: 'Collection',
+                  ),
+                  BottomNavigationBarItem(
+                    icon: Icon(CupertinoIcons.settings),
+                    activeIcon: Icon(CupertinoIcons.settings_solid),
+                    label: 'Settings',
                   ),
                 ],
               ),
