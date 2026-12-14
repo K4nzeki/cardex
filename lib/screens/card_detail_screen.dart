@@ -37,7 +37,12 @@ class _CardDetailScreenState extends State<CardDetailScreen> {
   @override
   void initState() {
     super.initState();
-    _variant = widget.initialVariant ?? CardVariant.defaultFor(widget.card);
+    // Open on the variant passed from Collection (the saved one), or
+    // a valid default when opened from Browse. `_reload` re-resolves
+    // to the saved variant in case none was passed.
+    _variant = (widget.initialVariant ??
+            CardVariant.defaultFor(widget.card))
+        .normalize(widget.card);
     _reload();
   }
 
@@ -48,6 +53,18 @@ class _CardDetailScreenState extends State<CardDetailScreen> {
       _counts = counts;
       _loaded = true;
     });
+    // Align the opening variant with the saved collection state once
+    // counts land (Browse passes no initialVariant). Explicit
+    // preview switches below only setState — nothing is persisted
+    // until the quantity stepper calls _change, and reopening either
+    // entry point re-derives the saved variant from the counts.
+    if (widget.initialVariant == null && mounted) {
+      final saved =
+          CardVariant.savedOrDefaultFor(widget.card, _counts);
+      if (saved != _variant) {
+        setState(() => _variant = saved);
+      }
+    }
   }
 
   int get _owned => _counts['${widget.card.id}_${_variant.dbKey}'] ?? 0;
@@ -167,18 +184,26 @@ class _CardDetailScreenState extends State<CardDetailScreen> {
                       ],
                     ),
                   ),
-                  SizedBox(
-                    height: 280,
+                  // Fixed framing (spec §2): the artwork is locked to
+                  // a constant 0.68 aspect ratio and BoxFit.contain,
+                  // with no Hero flight — tapping in or switching
+                  // variants never zooms, crops, or jumps size.
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
                     child: Center(
-                      child: Hero(
-                        tag: 'card-${card.id}',
-                        child: TiltCard(
-                          variant: _variant,
-                          borderRadius: 16,
-                          child: CardFace(
-                            card: card,
+                      child: SizedBox(
+                        height: 280,
+                        child: AspectRatio(
+                          aspectRatio: 0.68,
+                          child: TiltCard(
                             variant: _variant,
-                            thumbnail: false,
+                            borderRadius: 16,
+                            child: CardFace(
+                              card: card,
+                              variant: _variant,
+                              thumbnail: false,
+                              fit: BoxFit.contain,
+                            ),
                           ),
                         ),
                       ),

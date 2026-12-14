@@ -13,4 +13,4 @@ if ! command -v flutter >/dev/null 2>&1; then
 fi
 
 flutter pub get
-flutter run
+flutter run -d "adb-0H63512I431005A2-UklvbP._adb-tls-connect._tcp" --debug

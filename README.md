@@ -135,7 +135,7 @@ python3 tools/make_image_pack.py --max-files 50   # small test pack
 The app implements "owned-only" visibility for card data and images to enforce ownership gating:
 
 1. **Rule:** If the user OWNS a card (at least one copy in the collection), it is visible and its image is automatically downloaded into app storage for offline access. If the user does NOT own a card, they cannot view its photo or data in normal app screens.
-2. **Locked Tiles:** Browse grid and set lists show a locked icon and collector number only. Tapping them opens a locked sheet; they cannot be opened as card details.
+2. **Locked Tiles:** Browse grid and set lists show the card **back** (see "Card backs" below) with a small lock badge and, when enabled, the collector number only. Tapping them opens a locked sheet; they cannot be opened as card details.
 3. **Exceptions:** Cards are visible in the Add-Card search and scanner confirmation sheet to allow the user to find/add them.
 4. **Policy:** All visibility logic is centralized in `lib/core/card_access_policy.dart`.
 5. **Downloads:** Triggered automatically upon adding a card, at app startup, and upon app resume. Never downloads unowned card images.
@@ -151,6 +151,51 @@ free space about twice the pack size while importing.
 > A **private** repo's release assets cannot be downloaded in-app
 > without authentication (GitHub requires a token) — use the file
 > picker for private releases; in-app download works for public URLs.
+
+## Card backs
+
+A locked Browse tile shows the **back** of the card instead of a
+plain lock icon. Which back depends on the card's set (and, for a
+few cards, on the single card). The mapping is data-driven and
+lives in one place — `lib/core/card_back_rules.dart`, resolved
+synchronously by `lib/core/card_back_resolver.dart` at startup from
+the expansions list (never per tile, never from the network):
+
+| Back key | When it is used |
+|---|---|
+| `international` (default) | every card no other rule matches |
+| `pocket` | TCG Pocket sets (`series = 'Pokémon TCG Pocket'`) |
+| `ancient_mew` | the single Ancient Mew card (`miscp-001`) |
+| `worlds_deck` | World Championship deck sets (none in the current catalog) |
+| `trainer_deck` | Trainer Deck A/B sets (none in the current catalog) |
+| `japanese` | Japan-exclusive sets (none — the catalog is English-only) |
+
+**Supplying the photos.** Back photos are bundled assets, supplied
+by the project owner — the app never downloads them. Drop WebP
+files into `assets/card_backs/` with these exact names:
+
+```
+international.webp   japanese.webp   pocket.webp
+trainer_deck.webp    ancient_mew.webp  worlds_deck.webp
+```
+
+Guidance: about **245×342 px**, portrait (63:88), WebP, **under
+60 KB each**. Until a file exists, the app draws a simple vector
+placeholder in that key's colour (navy for `international`) so
+locked tiles still look like card backs. A back photo carries no
+card-specific data, and locked tiles must never show a card's name,
+artwork, rarity, HP, types, price or illustrator.
+
+**Changing the mapping.** Edit `lib/core/card_back_rules.dart`
+(card-id overrides, expansion-id rules, then ordered series/name
+pattern rules; first match wins). To see what the catalog actually
+contains, run `python3 tools/list_expansions.py` (read-only; writes
+`tools/out/expansions.txt`).
+
+**Honest note.** Because some cards have their own unique back, a
+locked tile for such a card reveals which kind of card it is (e.g.
+the `ancient_mew` back identifies that one card). That is
+unavoidable when showing real backs.
 
 ## Run
 

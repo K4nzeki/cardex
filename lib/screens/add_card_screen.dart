@@ -7,10 +7,10 @@ import '../models/card_model.dart';
 import '../widgets/card_face.dart';
 ///
 /// Fields:
-///  - Collector number input (e.g. "133/165" or "025", "199")
+///  - Name and collector number input (e.g. "Pikachu 025", "Eevee 133/165")
 ///  - Live card preview once matched
-///  - Variant selection toggle ("Standard" vs "Reverse holo" or all valid finishes)
-///  - Quantity stepper (–, count, +)
+///  - Variant selection toggle (all finishes that exist on the card)
+///  - Quantity stepper (–, count, +) with automatic market subtotal
 ///  - Grouping explanation callout
 ///  - Primary "Save card" button
 class AddCardScreen extends StatefulWidget {
@@ -24,48 +24,50 @@ class AddCardScreen extends StatefulWidget {
 
 class _AddCardScreenState extends State<AddCardScreen> {
   final DatabaseService _db = DatabaseService.instance;
-  final TextEditingController _numberController = TextEditingController();
-  final TextEditingController _valueController = TextEditingController();
+  final TextEditingController _searchController = TextEditingController();
 
   CardModel? _matchedCard;
   CardVariant _selectedVariant = CardVariant.normal;
   int _quantity = 1;
   bool _searching = false;
+  int _searchSeq = 0;
 
   @override
   void initState() {
     super.initState();
     if (widget.initialCard != null) {
       _matchedCard = widget.initialCard;
-      _numberController.text = widget.initialCard!.number;
+      _searchController.text =
+          '${widget.initialCard!.displayName} ${widget.initialCard!.number}';
       _selectedVariant = CardVariant.defaultFor(widget.initialCard!);
-      _valueController.text = _matchedCard!.priceForVariant(_selectedVariant).toStringAsFixed(2);
     } else {
-      _numberController.text = '133/165';
-      _lookupCard('133/165');
+      _searchController.text = 'Pikachu 025';
+      _lookupCard('Pikachu 025');
     }
   }
 
   @override
   void dispose() {
-    _numberController.dispose();
-    _valueController.dispose();
+    _searchController.dispose();
     super.dispose();
   }
 
+  /// Combined name + collector-number lookup: the matcher parses
+  /// "Pikachu 025" / "Eevee 133/165" into name terms + number, so the
+  /// exact printing is pinned (same number in another set no longer
+  /// wins over the named Pokémon).
   Future<void> _lookupCard(String query) async {
     final clean = query.trim().replaceAll('#', '').trim();
+    final seq = ++_searchSeq;
     if (clean.isEmpty) {
-      setState(() {
-        _matchedCard = null;
-        _valueController.text = '';
-      });
+      if (!mounted) return;
+      setState(() => _matchedCard = null);
       return;
     }
 
     setState(() => _searching = true);
     final results = await _db.searchCards(clean, limit: 1);
-    if (!mounted) return;
+    if (!mounted || seq != _searchSeq) return;
 
     setState(() {
       _searching = false;
@@ -74,11 +76,8 @@ class _AddCardScreenState extends State<AddCardScreen> {
         if (!_selectedVariant.existsOn(results.first)) {
           _selectedVariant = CardVariant.defaultFor(results.first);
         }
-        _valueController.text =
-            results.first.priceForVariant(_selectedVariant).toStringAsFixed(2);
       } else {
         _matchedCard = null;
-        _valueController.text = '';
       }
     });
   }
@@ -87,8 +86,9 @@ class _AddCardScreenState extends State<AddCardScreen> {
     final card = _matchedCard;
     if (card == null) return;
 
-    final customVal = double.tryParse(_valueController.text.trim());
-    await _db.addCopies(card.id, _selectedVariant, _quantity, customValue: customVal);
+    // Market value is automatic (derived from variant in the catalog);
+    // no manual price override is collected on this screen anymore.
+    await _db.addCopies(card.id, _selectedVariant, _quantity);
 
     if (mounted) {
       Navigator.of(context).pop(true);
@@ -96,9 +96,10 @@ class _AddCardScreenState extends State<AddCardScreen> {
   }
 
   String _calculateSubtotal() {
-    final val = double.tryParse(_valueController.text.trim()) ??
-        (_matchedCard != null ? _matchedCard!.priceForVariant(_selectedVariant) : 2.50);
-    return AppTheme.formatCurrency(val * _quantity);
+    final unit = _matchedCard != null
+        ? _matchedCard!.priceForVariant(_selectedVariant)
+        : 2.50;
+    return AppTheme.formatCurrency(unit * _quantity);
   }
 
   @override
@@ -110,9 +111,14 @@ class _AddCardScreenState extends State<AddCardScreen> {
         canReveal(_matchedCard!.id, CardAccessContext.addFlow);
     final card = revealInAddFlow ? _matchedCard : null;
     final element = card != null ? ElementColors.forCard(card.cleanName) : null;
+    // Every finish that actually exists on the matched printing.
+    // A matched card always has at least one (verified in catalog);
+    // fall back to normal only while nothing is matched yet.
     final availableVariants = card != null
-        ? CardVariant.availableOn(card)
-        : const [CardVariant.normal, CardVariant.reverse];
+        ? (CardVariant.availableOn(card).isEmpty
+            ? const [CardVariant.normal]
+            : CardVariant.availableOn(card))
+        : const [CardVariant.normal];
 
     return CupertinoPageScaffold(
       backgroundColor: AppTheme.background,
@@ -147,9 +153,9 @@ class _AddCardScreenState extends State<AddCardScreen> {
                   ),
                   const SizedBox(height: 24),
 
-                  // Field 1: Collector Number
+                  // Field 1: Name and Collector Number
                   const Text(
-                    'Collector number',
+                    'Name and collector number',
                     style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: AppTheme.textPrimary),
                   ),
                   const SizedBox(height: 8),
@@ -162,14 +168,17 @@ class _AddCardScreenState extends State<AddCardScreen> {
                     padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
                     child: Row(
                       children: [
-                        const Text('# ', style: TextStyle(color: AppTheme.textMuted, fontSize: 17, fontWeight: FontWeight.w600)),
+                        const Icon(CupertinoIcons.search,
+                            size: 17, color: AppTheme.textMuted),
+                        const SizedBox(width: 8),
                         Expanded(
                           child: CupertinoTextField(
-                            controller: _numberController,
+                            controller: _searchController,
                             decoration: null,
-                            placeholder: '133/165',
-                            placeholderStyle: const TextStyle(color: AppTheme.textMuted, fontSize: 16),
+                            placeholder: 'Pokémon name or collector number — e.g. Pikachu 025',
+                            placeholderStyle: const TextStyle(color: AppTheme.textMuted, fontSize: 15),
                             style: const TextStyle(color: AppTheme.textPrimary, fontSize: 16, fontWeight: FontWeight.w600),
+                            autocorrect: false,
                             onChanged: (v) => _lookupCard(v),
                           ),
                         ),
@@ -178,7 +187,7 @@ class _AddCardScreenState extends State<AddCardScreen> {
                   ),
                   const SizedBox(height: 6),
                   const Text(
-                    'Enter the number printed at the bottom of the card.',
+                    'Enter the Pokémon name with the collector number printed at the bottom of the card (e.g. “Pikachu 025” or “Eevee 133/165”) to identify the exact card.',
                     style: AppTheme.caption,
                   ),
                   const SizedBox(height: 16),
@@ -192,7 +201,6 @@ class _AddCardScreenState extends State<AddCardScreen> {
                     )
                   else if (card != null && element != null)
                     Container(
-                      height: 130,
                       decoration: BoxDecoration(
                         color: element.card,
                         borderRadius: BorderRadius.circular(18),
@@ -200,16 +208,25 @@ class _AddCardScreenState extends State<AddCardScreen> {
                       ),
                       padding: const EdgeInsets.all(12),
                       child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           SizedBox(
-                            width: 64,
-                            height: 90,
-                            child: ClipRRect(
-                              borderRadius: BorderRadius.circular(10),
-                              child: CardFace(
-                                card: card,
-                                variant: _selectedVariant,
-                                thumbnail: false,
+                            width: 84,
+                            child: AspectRatio(
+                              aspectRatio: 0.68,
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(10),
+                                child: CardFace(
+                                  // Key by card id so a new match
+                                  // re-binds the image instead of
+                                  // keeping the previous card's frame.
+                                  key: ValueKey('add-preview-${card.id}'),
+                                  card: card,
+                                  variant: _selectedVariant,
+                                  // Static preview: no foil sheen
+                                  // washing out the artwork.
+                                  foilIntensity: 0,
+                                ),
                               ),
                             ),
                           ),
@@ -243,7 +260,7 @@ class _AddCardScreenState extends State<AddCardScreen> {
                         ],
                       ),
                     )
-                  else if (_numberController.text.trim().isNotEmpty)
+                  else if (_searchController.text.trim().isNotEmpty)
                     Container(
                       padding: const EdgeInsets.all(14),
                       decoration: BoxDecoration(
@@ -261,7 +278,7 @@ class _AddCardScreenState extends State<AddCardScreen> {
                               const SizedBox(width: 8),
                               Expanded(
                                 child: Text(
-                                  'No card matching "${_numberController.text.trim()}" in catalog',
+                                  'No card matching "${_searchController.text.trim()}" in catalog',
                                   style: const TextStyle(
                                     fontSize: 13,
                                     fontWeight: FontWeight.w600,
@@ -273,17 +290,17 @@ class _AddCardScreenState extends State<AddCardScreen> {
                           ),
                           const SizedBox(height: 10),
                           const Text(
-                            'Try these popular card numbers:',
+                            'Try a Pokémon name with its collector number (e.g. “Pikachu 025”):',
                             style: TextStyle(fontSize: 12, color: Color(0xFF856404)),
                           ),
                           const SizedBox(height: 6),
                           Wrap(
                             spacing: 6,
                             runSpacing: 6,
-                            children: ['036/072', '133/165', '025/165', '199/165', '4/102'].map((cardNum) {
+                            children: ['Pikachu 025', 'Eevee 133/165', 'Charizard 4/102', 'Pikachu 25/165'].map((cardNum) {
                               return GestureDetector(
                                 onTap: () {
-                                  _numberController.text = cardNum;
+                                  _searchController.text = cardNum;
                                   _lookupCard(cardNum);
                                 },
                                 child: Container(
@@ -322,14 +339,9 @@ class _AddCardScreenState extends State<AddCardScreen> {
                       final isSelected = _selectedVariant == variant;
                       final label = variant == CardVariant.normal ? 'Standard' : variant.label;
                       return GestureDetector(
+                        key: ValueKey('variant-${variant.name}'),
                         onTap: () {
-                          setState(() {
-                            _selectedVariant = variant;
-                            if (_matchedCard != null) {
-                              _valueController.text =
-                                  _matchedCard!.priceForVariant(variant).toStringAsFixed(2);
-                            }
-                          });
+                          setState(() => _selectedVariant = variant);
                         },
                         child: Container(
                           padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
@@ -366,39 +378,9 @@ class _AddCardScreenState extends State<AddCardScreen> {
                   const Text('Choose the finish on your card.', style: AppTheme.caption),
                   const SizedBox(height: 24),
 
-                  // Field 3: Card Value (Optional override)
-                  const Text(
-                    'Card value (USD)',
-                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: AppTheme.textPrimary),
-                  ),
-                  const SizedBox(height: 8),
-                  Container(
-                    decoration: BoxDecoration(
-                      color: AppTheme.surface,
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: AppTheme.separator, width: 1),
-                    ),
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-                    child: Row(
-                      children: [
-                        const Text('\$ ', style: TextStyle(color: AppTheme.textMuted, fontSize: 17, fontWeight: FontWeight.w600)),
-                        Expanded(
-                          child: CupertinoTextField(
-                            controller: _valueController,
-                            decoration: null,
-                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                            style: const TextStyle(color: AppTheme.textPrimary, fontSize: 16, fontWeight: FontWeight.w600),
-                            onChanged: (_) => setState(() {}),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  const Text('Pre-filled with estimated market value. Editable.', style: AppTheme.caption),
-                  const SizedBox(height: 24),
-
-                  // Field 4: Quantity stepper
+                  // Field 3: Quantity stepper (market subtotal is
+                  // automatic from the selected variant + quantity;
+                  // there is intentionally no manual price editing.)
                   const Text(
                     'Quantity',
                     style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: AppTheme.textPrimary),

@@ -323,6 +323,31 @@ enum CardVariant {
   static List<CardVariant> availableOn(CardModel card) =>
       values.where((v) => v.existsOn(card)).toList();
 
+  /// This variant if it exists on [card], else the card's default.
+  CardVariant normalize(CardModel card) =>
+      existsOn(card) ? this : CardVariant.defaultFor(card);
+
+  /// Displayed/saved variant for [card] given collection [counts]
+  /// (`cardId_variantKey -> copies`): the first variant the user
+  /// actually owns (Standard preferred, matching Collection's
+  /// ordering), else [defaultFor]. Browse tiles and Card details'
+  /// opening variant both derive from this so the three screens
+  /// agree; switching variants afterwards only previews locally.
+  static CardVariant savedOrDefaultFor(
+      CardModel card, Map<String, int> counts) {
+    for (final v in const [
+      CardVariant.normal,
+      CardVariant.holo,
+      CardVariant.reverse,
+      CardVariant.firstEdition,
+      CardVariant.pokeball,
+      CardVariant.masterball,
+    ]) {
+      if ((counts['${card.id}_${v.dbKey}'] ?? 0) > 0) return v;
+    }
+    return defaultFor(card);
+  }
+
   /// First existing finish in preference order — holo first because most
   /// chase cards have no normal printing at all (plan §8).
   static CardVariant defaultFor(CardModel card) {

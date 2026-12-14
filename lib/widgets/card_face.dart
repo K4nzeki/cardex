@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:cupertino_ui/cupertino_ui.dart';
 
 import '../core/app_theme.dart';
@@ -5,7 +7,6 @@ import '../models/card_model.dart';
 import '../services/offline_image_store.dart';
 import 'foil_overlay.dart';
 import 'minimal_card_graphic.dart';
-import 'skeleton_card.dart';
 
 /// Card artwork image, local-first: offline pack file → network URL →
 /// designed fallback (set code + number monogram).
@@ -23,6 +24,11 @@ class CardFace extends StatelessWidget {
   /// the detail hero keeps full quality.
   final bool thumbnail;
 
+  /// Detail-screen framing: `contain` letterboxes the whole card
+  /// inside its fixed aspect-ratio box (zero zoom/crop on tap or
+  /// variant switch); tiles keep `cover`.
+  final BoxFit fit;
+
   const CardFace({
     super.key,
     required this.card,
@@ -30,6 +36,7 @@ class CardFace extends StatelessWidget {
     this.tilt = 0,
     this.foilIntensity = 0.55,
     this.thumbnail = true,
+    this.fit = BoxFit.cover,
   });
 
   @override
@@ -46,15 +53,28 @@ class CardFace extends StatelessWidget {
   }
 
   Widget _networkImage(String path) {
-    Widget frameBuilder(_, image, progress, _) =>
-        progress == null ? image : const SkeletonCard();
-
-    return Image.network(
+    final image = Image.network(
       path,
-      fit: BoxFit.cover,
+      key: ValueKey('remote-${card.id}'),
+      fit: fit,
       cacheWidth: thumbnail ? 360 : null,
       gaplessPlayback: true,
-      frameBuilder: frameBuilder,
+      frameBuilder: (_, child, frame, _) =>
+          frame == null ? _placeholder() : child,
+      errorBuilder: (_, _, _) => _placeholder(),
+    );
+    return image;
+  }
+
+  Widget _fileImage(File file, {required String key}) {
+    return Image.file(
+      file,
+      key: ValueKey(key),
+      fit: fit,
+      cacheWidth: thumbnail ? 360 : null,
+      gaplessPlayback: true,
+      frameBuilder: (_, child, frame, _) =>
+          frame == null ? _placeholder() : child,
       errorBuilder: (_, _, _) => _placeholder(),
     );
   }
@@ -66,31 +86,20 @@ class CardFace extends StatelessWidget {
     // legacy URL-segment pack file, then network, then fallback.
     final byId = OfflineImageStore.instance.fileForCardId(card.id);
     if (byId != null) {
-      Widget frameBuilder(_, image, progress, _) =>
-          progress == null ? image : const SkeletonCard();
-      return Image.file(
-        byId,
-        fit: BoxFit.cover,
-        cacheWidth: thumbnail ? 360 : null,
-        gaplessPlayback: true,
-        frameBuilder: frameBuilder,
-        errorBuilder: (_, _, _) => _placeholder(),
-      );
+      return _fileImage(byId, key: 'local-${card.id}');
     }
     if (path.isEmpty) return _placeholder();
 
     final file = OfflineImageStore.instance.fileForUrl(path);
     if (file != null) {
-      Widget frameBuilder(_, image, progress, _) =>
-          progress == null ? image : const SkeletonCard();
-      return Image.file(
-        file,
-        fit: BoxFit.cover,
-        cacheWidth: thumbnail ? 360 : null,
-        gaplessPlayback: true,
-        frameBuilder: frameBuilder,
-        errorBuilder: (_, _, _) => _networkImage(path),
-      );
+      return _fileImage(file, key: 'pack-${card.id}');
+    }
+    try {
+      // Validate before handing to Image.network: an unparsable URL
+      // would otherwise error into the fallback silently.
+      if (Uri.tryParse(path)?.hasScheme != true) return _placeholder();
+    } catch (_) {
+      return _placeholder();
     }
     return _networkImage(path);
   }

@@ -167,9 +167,11 @@ class _BrowseScreenState extends State<BrowseScreen> {
 
   Future<void> _open(CardModel card) async {
     await Navigator.of(context).push(
-      CupertinoPageRoute<void>(builder: (_) => CardDetailScreen(card: card)),
+      CupertinoPageRoute<void>(
+        builder: (_) => CardDetailScreen(card: card),
+      ),
     );
-    if (!mounted) return;
+    // Refresh to update owned badge count on return
     _search(_query);
   }
 
@@ -328,6 +330,7 @@ class _BrowseScreenState extends State<BrowseScreen> {
                       return GestureDetector(
                         onTap: () => showLockedCardSheet(
                           context,
+                          stub: item,
                           onAddCard: () => Navigator.of(context).push(
                             CupertinoPageRoute<bool>(
                               builder: (_) => const AddCardScreen(),
@@ -340,6 +343,14 @@ class _BrowseScreenState extends State<BrowseScreen> {
                     final card = item as CardModel;
                     final owned = _ownedCount(card);
                     final style = AppTheme.typeStyle(card.primaryType);
+                    // Tile foil = the variant actually saved in the
+                    // collection (same resolution Collection uses), so
+                    // Browse never shows a conflicting variant. The
+                    // finish filter chips above only filter results;
+                    // switching finishes in Card details previews them
+                    // locally and never writes back from here.
+                    final displayVariant =
+                        CardVariant.savedOrDefaultFor(card, _counts);
                     return GestureDetector(
                       onTap: () => _open(card),
                       child: Container(
@@ -365,8 +376,7 @@ class _BrowseScreenState extends State<BrowseScreen> {
                                       borderRadius: BorderRadius.circular(12),
                                       child: CardFace(
                                         card: card,
-                                        variant:
-                                            CardVariant.defaultFor(card),
+                                        variant: displayVariant,
                                       ),
                                     ),
                                     Positioned(

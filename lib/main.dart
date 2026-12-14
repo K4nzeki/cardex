@@ -1,9 +1,14 @@
 import 'dart:async';
 
+import 'package:cardex/core/card_back_resolver.dart';
+import 'package:cardex/database/database_service.dart';
 import 'package:cardex/services/image_download_service.dart';
 import 'package:cardex/services/offline_image_store.dart';
 import 'package:cardex/services/ownership_service.dart';
+import 'package:cardex/widgets/card_back_face.dart';
+import 'package:cardex/widgets/locked_card_tile.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter/services.dart';
 
 import 'core/app_theme.dart';
 import 'screens/browse_screen.dart';
@@ -14,6 +19,17 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await OfflineImageStore.instance.init();
   await OwnershipService.instance.init();
+  // Card-back lookup must be ready before the first Browse build.
+  // Loaded once from the expansions list (never per tile); failures
+  // leave tiles on the default back and never block startup.
+  try {
+    final expansions = await DatabaseService.instance.getAllExpansions();
+    CardBackResolver.instance.init(expansions);
+    await resolveCardBacks(CardBackResolver.instance.usedBackKeys,
+        bundle: rootBundle);
+  } catch (_) {
+    // Tiles fall back to the default back; startup must not crash.
+  }
   runApp(const CardexApp());
   // Backfill downloads for owned cards missing local images (and drop
   // any local files for cards no longer owned). Fire-and-forget:
@@ -33,11 +49,18 @@ class CardexApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const CupertinoApp(
+    return CupertinoApp(
       title: 'Cardex',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.cupertino,
-      home: RootTabs(),
+      home: Builder(
+        builder: (context) {
+          // One-time precache of the back assets that actually occur
+          // in the loaded catalog; missing keys keep placeholders.
+          precacheCardBacks(context);
+          return const RootTabs();
+        },
+      ),
     );
   }
 }

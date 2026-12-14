@@ -206,6 +206,9 @@ class DatabaseService {
   }
 
   /// `"cardId_variantKey" -> copies` for every owned finish.
+  /// (The displayed variant is resolved from these counts via
+  /// `CardVariant.savedOrDefaultFor` — the one source of truth shared
+  /// by Browse tiles, Collection tiles, and Card details.)
   Future<Map<String, int>> collectionCounts() async {
     final db = await database;
     final rows =
