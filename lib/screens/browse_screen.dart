@@ -162,13 +162,13 @@ class _BrowseScreenState extends State<BrowseScreen> {
   @override
   Widget build(BuildContext context) {
     return CupertinoPageScaffold(
-      backgroundColor: AppTheme.groupedBackground,
+      backgroundColor: AppTheme.background,
       child: CustomScrollView(
         controller: _scrollController,
         slivers: [
           const CupertinoSliverNavigationBar(
             largeTitle: Text('Cardex', style: AppTheme.largeTitle),
-            backgroundColor: AppTheme.groupedBackground,
+            backgroundColor: AppTheme.backgroundAlt,
           ),
           SliverToBoxAdapter(
             child: Padding(
@@ -200,7 +200,7 @@ class _BrowseScreenState extends State<BrowseScreen> {
                         return CupertinoButton(
                           padding: const EdgeInsets.symmetric(horizontal: 13),
                           color: selected
-                              ? AppTheme.systemPurple
+                              ? AppTheme.brandIndigo
                               : AppTheme.secondaryGrouped,
                           borderRadius: BorderRadius.circular(17),
                           onPressed: () {
@@ -248,7 +248,7 @@ class _BrowseScreenState extends State<BrowseScreen> {
                     ),
                     const SizedBox(height: 16),
                     CupertinoButton(
-                      color: AppTheme.systemPurple,
+                      color: AppTheme.brandIndigo,
                       borderRadius: BorderRadius.circular(12),
                       onPressed: () {
                         setState(() {
@@ -301,46 +301,59 @@ class _BrowseScreenState extends State<BrowseScreen> {
                   (context, index) {
                     final card = _cards[index];
                     final owned = _ownedCount(card);
+                    final style = AppTheme.typeStyle(card.primaryType);
                     return GestureDetector(
                       onTap: () => _open(card),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Expanded(
-                            child: Hero(
-                              tag: 'card-${card.id}',
-                              child: Stack(
-                                fit: StackFit.expand,
-                                children: [
-                                  ClipRRect(
-                                    borderRadius: BorderRadius.circular(12),
-                                    child: CardFace(
-                                      card: card,
-                                      variant:
-                                          CardVariant.defaultFor(card),
+                      child: Container(
+                        decoration: BoxDecoration(
+                          color: style.tint,
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(
+                            color: style.accent.withAlpha(38),
+                            width: 1,
+                          ),
+                        ),
+                        padding: const EdgeInsets.fromLTRB(6, 6, 6, 6),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(
+                              child: Hero(
+                                tag: 'card-${card.id}',
+                                child: Stack(
+                                  fit: StackFit.expand,
+                                  children: [
+                                    ClipRRect(
+                                      borderRadius: BorderRadius.circular(12),
+                                      child: CardFace(
+                                        card: card,
+                                        variant:
+                                            CardVariant.defaultFor(card),
+                                      ),
                                     ),
-                                  ),
-                                  Positioned(
-                                    top: 6,
-                                    right: 6,
-                                    child: OwnedBadge(count: owned),
-                                  ),
-                                ],
+                                    Positioned(
+                                      top: 6,
+                                      right: 6,
+                                      child: OwnedBadge(count: owned),
+                                    ),
+                                  ],
+                                ),
                               ),
                             ),
-                          ),
-                          const SizedBox(height: 5),
-                          Text(card.displayName,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w600,
-                                  color: AppTheme.label)),
-                          Text(card.badge,
-                              maxLines: 1,
-                              style: AppTheme.caption),
-                        ],
+                            const SizedBox(height: 6),
+                            Text(card.displayName,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w700,
+                                    color: style.accent)),
+                            Text('${card.setName} · #${card.number} · ${card.rarity}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: AppTheme.caption),
+                          ],
+                        ),
                       ),
                     );
                   },

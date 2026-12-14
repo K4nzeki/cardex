@@ -1,0 +1,4 @@
+- `[/]` Create `tools/build_card_catalog.py`
+- `[ ]` Update `lib/data/db/card_catalog_database.dart`
+- `[ ]` Refactor `lib/database/database_service.dart` and UI to use new DB
+- `[ ]` Cleanup `assets/cards/` and legacy tools

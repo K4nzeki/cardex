@@ -4,7 +4,6 @@ import '../core/app_theme.dart';
 import '../database/database_service.dart';
 import '../models/card_model.dart';
 import '../widgets/card_face.dart';
-import '../widgets/minimal_card_graphic.dart';
 import 'add_card_screen.dart';
 import 'card_detail_screen.dart';
 

@@ -48,17 +48,23 @@ Master Ball watermarks for 151-style cards, gold sheen + banner for
 
 ## Data & offline pack
 
-- `cards` table with per-variant `has_*` flags (§7), `cards_fts` FTS5
-  virtual table (`unicode61 remove_diacritics 2`, §2), and a
-  `collection` table for your copies.
-- A curated 12-card seed ships in-app so everything works offline on
-  first launch. For the full ~23k catalog + WebP images, run the
-  one-time builder (§9):
+- One bundled SQLite catalog, `assets/database/card_catalog.db`
+  (+ `.version`), built from TCGdex by `tools/build_card_catalog.py`.
+  Tables: `expansions` (incl. printed `set_code`), `cards`
+  (incl. `types` JSON, `image_url`, perceptual fingerprints),
+  `card_ngrams` for typo search. Pictures are NOT bundled — tiles
+  load `image_url` (`.../high.webp`) over the network.
+- Your copies live in a separate writable store (`collection` table);
+  catalog queries go through `CardCatalogDatabase` /
+  `CardCatalogMatcher`.
+
+Rebuild / verify the catalog:
 
 ```bash
-pip install pillow
-python3 tools/build_seed_db.py --sets sv3pt5,base1,swsh12pt5 --out seed_pack
-# -> seed_pack/cardex.db + seed_pack/images/<set>/<number>.webp (~25 KB/card)
+pip install numpy pillow
+python3 tools/build_card_catalog.py --output assets/database/card_catalog.db --workers 8
+python3 tools/verify_catalog.py   # ~100 random cards vs live TCGdex
+git lfs pull --include="assets/database/*.db"   # if the .db is a pointer
 ```
 
 ## Run
@@ -69,5 +75,6 @@ flutter run
 flutter test   # parser/ranking units + FTS5 integration + widget smoke
 ```
 
-> Images in the seed catalog point at the public Pokémon TCG CDN;
-> release builds should bundle the offline WebP pack instead.
+> Card artwork is not bundled: the app loads each card's
+> `image_url` (TCGdex CDN) over the network, with a designed
+> fallback while/when it is unavailable.

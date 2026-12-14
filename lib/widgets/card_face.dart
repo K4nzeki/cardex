@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:cupertino_ui/cupertino_ui.dart';
 
 import '../core/app_theme.dart';
@@ -8,12 +6,13 @@ import 'foil_overlay.dart';
 import 'minimal_card_graphic.dart';
 import 'skeleton_card.dart';
 
-/// Card artwork image with graceful offline fallback.
+/// Card artwork image from the catalog `image_url` (TCGdex CDN).
 ///
-/// Seed/sample images are remote URLs; the full offline pack stores
-/// local WebP/`cards/<set>/<number>.webp` files. Both render here, and
-/// when neither loads we draw a designed placeholder (set code + number
-/// monogram) so the grid never shows broken-image chrome.
+/// Pictures are not bundled as files (plan.md §4): the tile shows the
+/// network photo with a skeleton placeholder while loading, and a
+/// designed fallback (set code + number monogram) when the image is
+/// missing or the fetch fails offline — the grid never shows
+/// broken-image chrome.
 class CardFace extends StatelessWidget {
   final CardModel card;
   final CardVariant variant;
@@ -44,30 +43,21 @@ class CardFace extends StatelessWidget {
   }
 
   Widget _image() {
-    final assetPath = 'assets/cards/${card.id}.png';
+    final path = card.imagePath;
     Widget frameBuilder(_, image, progress, _) =>
         progress == null ? image : const SkeletonCard();
 
-    return Image.asset(
-      assetPath,
-      fit: BoxFit.cover,
-      cacheWidth: thumbnail ? 360 : null,
-      gaplessPlayback: true,
-      frameBuilder: frameBuilder,
-      errorBuilder: (_, __, ___) {
-        final path = card.imagePath;
-        final isRemote = path.startsWith('http://') || path.startsWith('https://');
-        if (isRemote) {
-          return Image.network(path,
-              fit: BoxFit.cover,
-              cacheWidth: thumbnail ? 360 : null,
-              gaplessPlayback: true,
-              frameBuilder: frameBuilder,
-              errorBuilder: (_, _, _) => _placeholder());
-        }
-        return _placeholder();
-      },
-    );
+    if (path.isNotEmpty) {
+      return Image.network(
+        path,
+        fit: BoxFit.cover,
+        cacheWidth: thumbnail ? 360 : null,
+        gaplessPlayback: true,
+        frameBuilder: frameBuilder,
+        errorBuilder: (_, _, _) => _placeholder(),
+      );
+    }
+    return _placeholder();
   }
 
   Widget _placeholder() {

@@ -5,7 +5,6 @@ import '../database/database_service.dart';
 import '../models/card_model.dart';
 import '../widgets/card_face.dart';
 import '../widgets/foil_overlay.dart';
-import '../widgets/minimal_card_graphic.dart';
 
 /// Screens 03–06: "Card details" from the Poké Vault Figma design.
 ///

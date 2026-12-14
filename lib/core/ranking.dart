@@ -33,6 +33,10 @@ class CardRanking {
           query.setCode!.toUpperCase() == card.setCode.toUpperCase()) {
         score += 600; // "SVI 198"
       }
+      if (query.setId != null &&
+          query.setId!.toLowerCase() == card.expansionId.toLowerCase()) {
+        score += 600; // "base1 4", "sv03.5 025"
+      }
       if (query.nameTerms.isNotEmpty &&
           query.nameTerms.every(
               (t) => clean == t || species == t || clean.contains(t))) {
@@ -45,6 +49,17 @@ class CardRanking {
     if (query.setCode != null &&
         query.setCode!.toUpperCase() == card.setCode.toUpperCase()) {
       score += 120;
+    }
+    if (query.setId != null &&
+        query.setId!.toLowerCase() == card.expansionId.toLowerCase()) {
+      score += 120;
+    }
+    // Set-name text (e.g. "base set") also counts when it survives parsing
+    // as name terms: cards from that set rank above same-name others.
+    if (query.nameTerms.isNotEmpty &&
+        TextNormalizer.normalize(card.setName)
+            .contains(query.nameTerms.join(' '))) {
+      score += 80;
     }
 
     // --- name matching ---

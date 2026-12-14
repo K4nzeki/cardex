@@ -7,6 +7,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 abstract final class AppTheme {
   // Main surfaces
   static const Color background = Color(0xFFF8F7F3);
+  static const Color backgroundAlt = Color(0xFFF5F4F0);
   static const Color surface = Color(0xFFFFFFFF);
   static const Color surfaceAlt = Color(0xFFF0EFEA);
   static const Color separator = Color(0xFFE5E3DC);
@@ -23,36 +24,110 @@ abstract final class AppTheme {
   static const Color textMuted = Color(0xFF9B9AA1);
   static const Color textWhite = Color(0xFFFFFFFF);
 
-  // Element theme palettes (matching Figma starter screens)
-  // Lightning (Pikachu - Screen 03)
-  static const Color lightningBg = Color(0xFFFDF4C8);
-  static const Color lightningCard = Color(0xFFF9EDB2);
+  // Element theme palettes (new naming: tint, accent)
+  static const Color lightningTint = Color(0xFFFDF4C8);
   static const Color lightningAccent = Color(0xFFD89B1E);
-
-  // Grass (Bulbasaur - Screen 04)
-  static const Color grassBg = Color(0xFFE8F2E4);
-  static const Color grassCard = Color(0xFFE1EEDB);
+  static const Color grassTint = Color(0xFFE1EEDB);
   static const Color grassAccent = Color(0xFF4F8A4B);
-
-  // Fire (Charmander - Screen 05)
-  static const Color fireBg = Color(0xFFFBECE1);
-  static const Color fireCard = Color(0xFFF4DECC);
+  static const Color fireTint = Color(0xFFF8E3D5);
   static const Color fireAccent = Color(0xFFD66031);
-
-  // Water (Squirtle - Screen 06)
-  static const Color waterBg = Color(0xFFEAF0FC);
-  static const Color waterCard = Color(0xFFDAE4F7);
+  static const Color waterTint = Color(0xFFDFE9FB);
   static const Color waterAccent = Color(0xFF3F72AF);
+  static const Color psychicTint = Color(0xFFEDE4F8);
+  static const Color psychicAccent = Color(0xFF7E4EAC);
+  static const Color fightingTint = Color(0xFFF6DFD7);
+  static const Color fightingAccent = Color(0xFFB84A27);
+  static const Color darknessTint = Color(0xFFE2E4E9);
+  static const Color darknessAccent = Color(0xFF3C4252);
+  static const Color metalTint = Color(0xFFE5EAEF);
+  static const Color metalAccent = Color(0xFF526475);
+  static const Color dragonTint = Color(0xFFF5EBD6);
+  static const Color dragonAccent = Color(0xFFA87928);
+  static const Color fairyTint = Color(0xFFFCE4EC);
+  static const Color fairyAccent = Color(0xFFC24B74);
+  static const Color colorlessTint = Color(0xFFECEAE4);
+  static const Color colorlessAccent = Color(0xFF68645B);
+  static const Color bugTint = Color(0xFFECF2D8);
+  static const Color bugAccent = Color(0xFF6C8228);
+  static const Color poisonTint = Color(0xFFF1E3F5);
+  static const Color poisonAccent = Color(0xFF864399);
+  static const Color groundTint = Color(0xFFF5E8D5);
+  static const Color groundAccent = Color(0xFFA66D29);
+  static const Color rockTint = Color(0xFFEDE5DC);
+  static const Color rockAccent = Color(0xFF7A6248);
+  static const Color ghostTint = Color(0xFFE5E3F6);
+  static const Color ghostAccent = Color(0xFF5950A6);
+  static const Color iceTint = Color(0xFFDFF3F6);
+  static const Color iceAccent = Color(0xFF2E8B9A);
+  static const Color flyingTint = Color(0xFFE6ECFA);
+  static const Color flyingAccent = Color(0xFF4E6BB5);
 
-  // Psychic / Default
-  static const Color psychicBg = Color(0xFFF3EAFB);
-  static const Color psychicCard = Color(0xFFE8DAF7);
-  static const Color psychicAccent = Color(0xFF8B4BC8);
+  // Legacy aliases to keep existing code working
+  static const Color lightningBg = lightningTint;
+  static const Color lightningCard = lightningTint;
+  static const Color lightningAccentLegacy = lightningAccent;
+  static const Color grassBg = grassTint;
+  static const Color grassCard = grassTint;
+  static const Color grassAccentLegacy = grassAccent;
+  static const Color fireBg = fireTint;
+  static const Color fireCard = fireTint;
+  static const Color fireAccentLegacy = fireAccent;
+  static const Color waterBg = waterTint;
+  static const Color waterCard = waterTint;
+  static const Color waterAccentLegacy = waterAccent;
+  static const Color psychicBg = psychicTint;
+  static const Color psychicCard = psychicTint;
+  static const Color psychicAccentLegacy = psychicAccent;
+  static const Color neutralBg = colorlessTint;
+  static const Color neutralCard = colorlessTint;
+  static const Color neutralAccent = colorlessAccent;
 
-  // Neutral / Colorless
-  static const Color neutralBg = Color(0xFFEFEFEF);
-  static const Color neutralCard = Color(0xFFE5E5E5);
-  static const Color neutralAccent = Color(0xFF757575);
+  static ({Color tint, Color accent}) typeStyle(String? type) {
+    final t = type?.trim().toLowerCase();
+    switch (t) {
+      case 'electric':
+      case 'lightning':
+        return (tint: lightningTint, accent: lightningAccent);
+      case 'grass':
+        return (tint: grassTint, accent: grassAccent);
+      case 'fire':
+        return (tint: fireTint, accent: fireAccent);
+      case 'water':
+        return (tint: waterTint, accent: waterAccent);
+      case 'psychic':
+        return (tint: psychicTint, accent: psychicAccent);
+      case 'fighting':
+        return (tint: fightingTint, accent: fightingAccent);
+      case 'dark':
+      case 'darkness':
+        return (tint: darknessTint, accent: darknessAccent);
+      case 'steel':
+      case 'metal':
+        return (tint: metalTint, accent: metalAccent);
+      case 'dragon':
+        return (tint: dragonTint, accent: dragonAccent);
+      case 'fairy':
+        return (tint: fairyTint, accent: fairyAccent);
+      case 'bug':
+        return (tint: bugTint, accent: bugAccent);
+      case 'poison':
+        return (tint: poisonTint, accent: poisonAccent);
+      case 'ground':
+        return (tint: groundTint, accent: groundAccent);
+      case 'rock':
+        return (tint: rockTint, accent: rockAccent);
+      case 'ghost':
+        return (tint: ghostTint, accent: ghostAccent);
+      case 'ice':
+        return (tint: iceTint, accent: iceAccent);
+      case 'flying':
+        return (tint: flyingTint, accent: flyingAccent);
+      case 'normal':
+      case 'colorless':
+      default:
+        return (tint: colorlessTint, accent: colorlessAccent);
+    }
+  }
 
   static const CupertinoThemeData cupertino = CupertinoThemeData(
     brightness: Brightness.light,

@@ -1,21 +1,14 @@
-import 'package:cardex/database/database_service.dart';
+
 import 'package:cardex/main.dart';
 import 'package:cardex/screens/browse_screen.dart';
 import 'package:cardex/widgets/skeleton_card.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import 'catalog_fixture.dart';
 
 void main() {
-  setUpAll(() {
-    sqfliteFfiInit();
-    DatabaseService.debugDatabaseFactory = databaseFactoryFfi;
-  });
-
-  tearDownAll(() async {
-    await DatabaseService.instance.close();
-    DatabaseService.debugDatabaseFactory = null;
-  });
+  setUpAll(setupCatalogFixture);
+  tearDownAll(teardownCatalogFixture);
 
   testWidgets('App boots to Browse tab with seeded catalog grid',
       (tester) async {

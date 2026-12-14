@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 /// Card category: Pokémon, Trainer, or Energy.
 enum CardCategory {
   pokemon('Pokemon'),
@@ -29,6 +31,7 @@ class ExpansionModel {
   final int? cardCountOfficial;
   final String? symbolUrl;
   final String? logoUrl;
+  final String? setCode;
 
   const ExpansionModel({
     required this.id,
@@ -38,6 +41,7 @@ class ExpansionModel {
     this.cardCountOfficial,
     this.symbolUrl,
     this.logoUrl,
+    this.setCode,
   });
 
   factory ExpansionModel.fromMap(Map<String, dynamic> map) {
@@ -49,6 +53,7 @@ class ExpansionModel {
       cardCountOfficial: (map['card_count_official'] as num?)?.toInt(),
       symbolUrl: map['symbol_url'] as String?,
       logoUrl: map['logo_url'] as String?,
+      setCode: map['set_code'] as String?,
     );
   }
 
@@ -60,6 +65,7 @@ class ExpansionModel {
         'card_count_official': cardCountOfficial,
         'symbol_url': symbolUrl,
         'logo_url': logoUrl,
+        'set_code': setCode,
       };
 }
 
@@ -80,10 +86,14 @@ class CardModel {
   final String rarity;
   final String artist;
   final String releaseDate; // ISO yyyy-MM-dd; ranking tiebreak (newer first)
-  final String imagePath; // offline-relative path or https URL (seed data)
+  final String imagePath; // catalog image_url (TCGdex CDN https URL, may be '')
+
+  /// Network artwork URL from the bundled catalog row (`image_url`).
+  String get imageUrl => imagePath;
 
   final CardCategory category;
   final List<String> subTypes;
+  final List<String> types;
   final int? hp;
   final String expansionId;
   final String? illustrator;
@@ -92,9 +102,6 @@ class CardModel {
   final bool hasHolo;
   final bool hasReverse;
   final bool hasFirstEdition;
-  final bool hasPokeball;
-  final bool hasMasterball;
-
   final double priceStandard;
   final double priceReverseHolo;
 
@@ -113,6 +120,7 @@ class CardModel {
     required this.imagePath,
     this.category = CardCategory.pokemon,
     this.subTypes = const [],
+    this.types = const [],
     this.hp,
     this.expansionId = '',
     this.illustrator,
@@ -120,8 +128,6 @@ class CardModel {
     this.hasHolo = false,
     this.hasReverse = false,
     this.hasFirstEdition = false,
-    this.hasPokeball = false,
-    this.hasMasterball = false,
     this.priceStandard = 2.50,
     this.priceReverseHolo = 4.50,
   });
@@ -156,10 +162,17 @@ class CardModel {
       rarity: map['rarity'] as String? ?? '',
       artist: map['artist'] as String? ?? '',
       releaseDate: map['release_date'] as String? ?? '',
-      imagePath: map['image_path'] as String? ?? '',
+      imagePath: (map['image_url'] as String?) ?? map['image_path'] as String? ?? '',
       category: CardCategory.fromString(map['category'] as String?),
       subTypes: (map['sub_types'] as String? ?? '').isNotEmpty
           ? (map['sub_types'] as String).split(',')
+          : const [],
+      types: (map['types'] as String? ?? '').isNotEmpty
+          ? (map['types'] as String)
+              .split(',')
+              .map((e) => e.trim())
+              .where((e) => e.isNotEmpty)
+              .toList()
           : const [],
       hp: (map['hp'] as num?)?.toInt(),
       expansionId: map['expansion_id'] as String? ?? map['set_code'] as String? ?? '',
@@ -168,8 +181,6 @@ class CardModel {
       hasHolo: flag('has_holo') == 1,
       hasReverse: flag('has_reverse') == 1,
       hasFirstEdition: flag('has_first_edition') == 1,
-      hasPokeball: flag('has_pokeball') == 1,
-      hasMasterball: flag('has_masterball') == 1,
       priceStandard: price('price_standard', 2.50),
       priceReverseHolo: price('price_reverse_holo', 4.50),
     );
@@ -190,6 +201,7 @@ class CardModel {
         'image_path': imagePath,
         'category': category.name,
         'sub_types': subTypes.join(','),
+        'types': types.join(','),
         'hp': hp,
         'expansion_id': expansionId.isNotEmpty ? expansionId : setCode,
         'illustrator': illustrator ?? artist,
@@ -197,11 +209,83 @@ class CardModel {
         'has_holo': hasHolo ? 1 : 0,
         'has_reverse': hasReverse ? 1 : 0,
         'has_first_edition': hasFirstEdition ? 1 : 0,
-        'has_pokeball': hasPokeball ? 1 : 0,
-        'has_masterball': hasMasterball ? 1 : 0,
         'price_standard': priceStandard,
         'price_reverse_holo': priceReverseHolo,
       };
+
+  /// Primary type (first element of type list) or null, used for the themed style.
+  String? get primaryType => types.isNotEmpty ? types.first : null;
+
+    /// Reads a row from the bundled catalog (`cards` table in
+  /// `assets/database/card_catalog.db`): `name`/`image_url`/`types`
+  /// (JSON list)/`variants` (JSON flags)/`local_id` are TCGdex-native,
+  /// while the legacy field names (`clean_name`, `normalized_number`, …)
+  /// are derived so the rest of the app keeps one CardModel shape.
+  factory CardModel.fromCatalogMap(Map<String, dynamic> map) {
+    List<String> jsonList(Object? raw) {
+      if (raw is List) {
+        return [for (final e in raw) '$e'];
+      }
+      if (raw is String && raw.isNotEmpty) {
+        try {
+          final decoded = jsonDecode(raw);
+          if (decoded is List) return [for (final e in decoded) '$e'];
+        } catch (_) {
+          return raw.split(',').map((e) => e.trim()).where((e) => e.isNotEmpty).toList();
+        }
+      }
+      return const [];
+    }
+
+    bool variantFlag(String key) {
+      final raw = map['variants'];
+      if (raw is String && raw.isNotEmpty) {
+        try {
+          final decoded = jsonDecode(raw);
+          if (decoded is Map) return decoded[key] == true;
+        } catch (_) {}
+      }
+      return false;
+    }
+
+    final localId = map['local_id'] as String? ?? '';
+    final localIdKey = (map['local_id_key'] as String?) ??
+        (localId.replaceFirst(RegExp(r'^0+'), '').isEmpty
+            ? (localId.isEmpty ? '' : '0')
+            : localId.replaceFirst(RegExp(r'^0+'), ''));
+    final expansionId = map['expansion_id'] as String? ?? '';
+    final imageUrl = (map['image_url'] as String?) ??
+        (map['image_path'] as String?) ??
+        '';
+
+    return CardModel(
+      id: map['id'] as String? ?? '',
+      cleanName: (map['name_key'] as String?) ??
+          ((map['name'] as String? ?? '').toLowerCase()),
+      displayName: map['name'] as String? ?? '',
+      setCode: (map['set_code'] as String?) ?? expansionId.toUpperCase(),
+      setName: map['set_name'] as String? ?? '',
+      number: localId,
+      normalizedNumber: localIdKey,
+      printedTotal: (map['set_printed_total'] as num?)?.toInt(),
+      rarity: map['rarity'] as String? ?? '',
+      artist: map['illustrator'] as String? ?? '',
+      releaseDate: map['release_date'] as String? ?? '',
+      imagePath: imageUrl,
+      category: CardCategory.fromString(map['category'] as String?),
+      subTypes: (map['sub_types'] as String? ?? '').isNotEmpty
+          ? (map['sub_types'] as String).split(',')
+          : const [],
+      types: jsonList(map['types']),
+      hp: (map['hp'] as num?)?.toInt(),
+      expansionId: expansionId,
+      illustrator: map['illustrator'] as String?,
+      hasNormal: variantFlag('normal'),
+      hasHolo: variantFlag('holo'),
+      hasReverse: variantFlag('reverse'),
+      hasFirstEdition: variantFlag('firstEdition'),
+    );
+  }
 
   /// One-letter set shorthand for badges, e.g. "SVI · 199/165".
   String get badge => '$setCode · $number';
@@ -232,8 +316,8 @@ enum CardVariant {
         CardVariant.holo => card.hasHolo,
         CardVariant.reverse => card.hasReverse,
         CardVariant.firstEdition => card.hasFirstEdition,
-        CardVariant.pokeball => card.hasPokeball,
-        CardVariant.masterball => card.hasMasterball,
+        CardVariant.pokeball => false,
+        CardVariant.masterball => false,
       };
 
   static List<CardVariant> availableOn(CardModel card) =>

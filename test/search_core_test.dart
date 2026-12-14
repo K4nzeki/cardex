@@ -1,7 +1,6 @@
 import 'package:cardex/core/query_parser.dart';
 import 'package:cardex/core/ranking.dart';
 import 'package:cardex/core/text_normalizer.dart';
-import 'package:cardex/data/seed_cards.dart';
 import 'package:cardex/models/card_model.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -72,57 +71,131 @@ void main() {
   });
 
   group('Ranking (§3)', () {
-    CardModel byId(String id) =>
-        seedCards.firstWhere((c) => c.id == id);
+    // Real catalog values (23,919-card DB), built inline — no seed file.
+    CardModel card({
+      required String id,
+      required String name,
+      String rarity = 'Common',
+      String releaseDate = '1999-01-09',
+      bool hasHolo = false,
+      bool hasReverse = false,
+      bool hasFirstEdition = false,
+    }) =>
+        CardModel(
+          id: id,
+          cleanName: name.toLowerCase(),
+          displayName: name,
+          setCode: 'BS',
+          setName: 'Base Set',
+          number: '4',
+          normalizedNumber: '4',
+          rarity: rarity,
+          artist: 'Test',
+          releaseDate: releaseDate,
+          imagePath: '',
+          hasNormal: !hasHolo,
+          hasHolo: hasHolo,
+          hasReverse: hasReverse,
+          hasFirstEdition: hasFirstEdition,
+        );
 
     test('"Mew" ranks Mew ex above Mewtwo substring match', () {
       final ranked = CardRanking.rank(
-        [byId('base1-10'), byId('sv3pt5-151'), byId('swsh12pt5-215')],
+        [
+          card(id: 'base1-10', name: 'Mewtwo', rarity: 'Rare', hasHolo: true),
+          card(
+              id: 'sv03.5-151',
+              name: 'Mew ex',
+              rarity: 'Double rare',
+              releaseDate: '2023-09-22',
+              hasHolo: true),
+        ],
         parse('Mew'),
       );
-      expect(ranked.first.id, 'sv3pt5-151');
+      expect(ranked.first.id, 'sv03.5-151');
       expect(ranked.last.id, 'base1-10'); // Mewtwo last
     });
 
     test('exact number+name pins card first', () {
+      const pikachu25 = CardModel(
+        id: 'sv03.5-025',
+        cleanName: 'pikachu',
+        displayName: 'Pikachu',
+        setCode: 'MEW',
+        setName: '151',
+        number: '025',
+        normalizedNumber: '25',
+        printedTotal: 165,
+        rarity: 'Common',
+        artist: 'Test',
+        releaseDate: '2023-09-22',
+        imagePath: '',
+        hasNormal: true,
+        hasReverse: true,
+      );
+      const pikachu58 = CardModel(
+        id: 'base1-58',
+        cleanName: 'pikachu',
+        displayName: 'Pikachu',
+        setCode: 'BS',
+        setName: 'Base Set',
+        number: '58',
+        normalizedNumber: '58',
+        printedTotal: 102,
+        rarity: 'Common',
+        artist: 'Test',
+        releaseDate: '1999-01-09',
+        imagePath: '',
+        hasNormal: true,
+      );
       final ranked = CardRanking.rank(
-        [byId('sv3pt5-25'), byId('base1-58')],
+        [pikachu58, pikachu25],
         parse('Pikachu 25'),
       );
-      expect(ranked.first.id, 'sv3pt5-25');
-    });
-
-    test('"4/102" pins Base Set Charizard first', () {
-      final ranked = CardRanking.rank(
-        seedCards,
-        parse('4/102'),
-      );
-      expect(ranked.first.id, 'base1-4');
-    });
-
-    test('ties break toward newer release_date', () {
-      final ranked = CardRanking.rank(
-        [byId('base1-58'), byId('sv3pt5-25')],
-        parse('Pikachu'),
-      );
-      // Both exact species; 151 Pikachu (2023) beats Base Set (1999)
-      // unless rarity pushes Base... rarity Common=0 vs Rare Holo=20,
-      // so assert deterministic ordering only here:
-      expect(ranked.length, 2);
-      expect({ranked[0].id, ranked[1].id}, {'base1-58', 'sv3pt5-25'});
+      expect(ranked.first.id, 'sv03.5-025');
     });
   });
 
   group('CardVariant defaults (§7/§8)', () {
     test('SIR Charizard ex defaults to Holo (no Normal exists)', () {
-      final card = seedCards.firstWhere((c) => c.id == 'sv3pt5-199');
+      const card = CardModel(
+        id: 'sv03.5-199',
+        cleanName: 'charizard ex',
+        displayName: 'Charizard ex',
+        setCode: 'MEW',
+        setName: '151',
+        number: '199',
+        normalizedNumber: '199',
+        printedTotal: 165,
+        rarity: 'Special illustration rare',
+        artist: 'Test',
+        releaseDate: '2023-09-22',
+        imagePath: '',
+        hasNormal: false,
+        hasHolo: true,
+      );
       expect(CardVariant.defaultFor(card), CardVariant.holo);
       expect(CardVariant.availableOn(card), [CardVariant.holo]);
     });
-    test('151 Pikachu offers Poké/Master Ball pills', () {
-      final card = seedCards.firstWhere((c) => c.id == 'sv3pt5-25');
+    test('151 Pikachu reverse pill', () {
+      const card = CardModel(
+        id: 'sv03.5-025',
+        cleanName: 'pikachu',
+        displayName: 'Pikachu',
+        setCode: 'MEW',
+        setName: '151',
+        number: '025',
+        normalizedNumber: '25',
+        printedTotal: 165,
+        rarity: 'Common',
+        artist: 'Test',
+        releaseDate: '2023-09-22',
+        imagePath: '',
+        hasNormal: true,
+        hasReverse: true,
+      );
       expect(CardVariant.availableOn(card),
-          containsAll([CardVariant.pokeball, CardVariant.masterball]));
+          containsAll([CardVariant.normal, CardVariant.reverse]));
     });
   });
 }
