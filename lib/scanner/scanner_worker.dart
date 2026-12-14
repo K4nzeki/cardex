@@ -114,7 +114,7 @@ class ScannerWorker {
     _watchdog = Timer(const Duration(seconds: 2), () {
       if (_busy) {
         print(
-            '[CardexScan] worker WATCHDOG: no result in 2s, clearing busy (dead=$_dead)',
+          '[CardexScan] worker WATCHDOG: no result in 2s, clearing busy (dead=$_dead)',
         );
         _busy = false;
       }
