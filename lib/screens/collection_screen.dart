@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:cupertino_ui/cupertino_ui.dart';
 
 import '../core/app_theme.dart';
 import '../database/database_service.dart';
 import '../models/card_model.dart';
+import '../services/pricing_service.dart';
 import '../widgets/card_face.dart';
 import 'add_card_screen.dart';
 import 'card_detail_screen.dart';
@@ -31,6 +34,7 @@ class _CollectionScreenState extends State<CollectionScreen> {
   double _portfolioValue = 0.0;
   bool _loading = true;
   Object? _error;
+  final Map<String, CardPrice?> _prices = {};
 
   @override
   void initState() {
@@ -53,12 +57,27 @@ class _CollectionScreenState extends State<CollectionScreen> {
         _loading = false;
         _error = null;
       });
+      unawaited(_loadPrices(items));
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _error = e;
         _loading = false;
       });
+    }
+  }
+
+  Future<void> _loadPrices(List<(CardModel, CollectionItem)> items) async {
+    final seen = <String>{};
+    for (final (card, item) in items) {
+      final key = '${card.id}_${item.variant.dbKey}';
+      if (!seen.add(key)) continue;
+      // Custom-value items never need a live price.
+      if (item.customValue != null) continue;
+      final price = await PricingService.instance
+          .fetchPriceForCard(card, item.variant);
+      if (!mounted) return;
+      setState(() => _prices[key] = price);
     }
   }
 
@@ -376,6 +395,11 @@ class _CollectionScreenState extends State<CollectionScreen> {
 
   Widget _buildCardTile(CardModel card, CollectionItem item) {
     final element = ElementColors.forCard(card.cleanName);
+    final key = '${card.id}_${item.variant.dbKey}';
+    final usd = item.customValue ?? _prices[key]?.usd;
+    final priceLabel = usd != null
+        ? AppTheme.formatCurrency(usd)
+        : (_prices.containsKey(key) ? '—' : '…');
 
     return GestureDetector(
       onTap: () async {
@@ -447,7 +471,7 @@ class _CollectionScreenState extends State<CollectionScreen> {
                             ],
                           ),
                           child: Text(
-                            AppTheme.formatCurrency(item.customValue ?? card.priceForVariant(item.variant)),
+                            priceLabel,
                             style: const TextStyle(
                               fontFamily: '.SF Pro Display',
                               fontSize: 10,

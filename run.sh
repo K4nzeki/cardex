@@ -13,4 +13,10 @@ if ! command -v flutter >/dev/null 2>&1; then
 fi
 
 flutter pub get
-flutter run -d "adb-0H63512I431005A2-UklvbP._adb-tls-connect._tcp" --debug
+# PokéWallet key is build-time only (git-ignored pokewallet.env);
+# without it the app still works via TCGdex + cache.
+DART_DEFINE_ARGS=()
+if [ -f pokewallet.env ]; then
+  DART_DEFINE_ARGS=(--dart-define-from-file=pokewallet.env)
+fi
+flutter run -d "adb-0H63512I431005A2-UklvbP._adb-tls-connect._tcp" --debug "${DART_DEFINE_ARGS[@]}"

@@ -2,7 +2,6 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:archive/archive_io.dart';
-import 'package:http/http.dart' as http;
 
 import 'offline_image_store.dart';
 import 'ownership_service.dart';
@@ -172,86 +171,6 @@ class ImagePackImporter {
         skippedNotOwned: skippedNotOwned,
         error: e.toString(),
       );
-    }
-  }
-
-  /// Download pack zip with streamed request, progress reporting, and redirect support.
-  Future<File> downloadPack(
-    Uri url, {
-    void Function(int received, int total)? onProgress,
-    CancelToken? cancel,
-  }) async {
-    final client = http.Client();
-    try {
-      final request = http.Request('GET', url);
-      final response = await client.send(request);
-
-      if (response.statusCode >= 400) {
-        throw HttpException(
-          'Failed to download pack: HTTP ${response.statusCode}',
-        );
-      }
-
-      final contentLength = response.contentLength ?? -1;
-      final tempDir = Directory.systemTemp;
-      final tempFile = File(
-        '${tempDir.path}/cardex_pack_${DateTime.now().millisecondsSinceEpoch}.zip',
-      );
-
-      final sink = tempFile.openWrite();
-      int received = 0;
-
-      try {
-        await for (final chunk in response.stream) {
-          if (cancel?.isCanceled == true) {
-            await sink.close();
-            try {
-              if (await tempFile.exists()) await tempFile.delete();
-            } catch (_) {}
-            throw Exception('Download cancelled');
-          }
-          sink.add(chunk);
-          received += chunk.length;
-          onProgress?.call(received, contentLength);
-        }
-        await sink.flush();
-      } finally {
-        await sink.close();
-      }
-      return tempFile;
-    } finally {
-      client.close();
-    }
-  }
-
-  /// Download, import, then delete the temporary downloaded zip.
-  Future<ImportResult> downloadAndImport(
-    Uri url, {
-    void Function(int done, int total)? onProgress,
-    void Function(int received, int total)? onDownloadProgress,
-    CancelToken? cancel,
-  }) async {
-    File? tempZip;
-    try {
-      tempZip = await downloadPack(
-        url,
-        onProgress: onDownloadProgress,
-        cancel: cancel,
-      );
-      final result = await importFromZip(
-        tempZip,
-        onProgress: onProgress,
-        cancel: cancel,
-      );
-      return result;
-    } catch (e) {
-      return ImportResult(error: e.toString());
-    } finally {
-      if (tempZip != null) {
-        try {
-          if (await tempZip.exists()) await tempZip.delete();
-        } catch (_) {}
-      }
     }
   }
 }

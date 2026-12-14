@@ -84,6 +84,7 @@ class DatabaseService {
   Future<void> _createSchema(Database db, int version) async {
     await db.execute(_collectionDdl);
     await db.execute(_priceCacheDdl);
+    await db.execute(_appSettingsDdl);
   }
 
   Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
@@ -91,6 +92,7 @@ class DatabaseService {
     if (oldVersion < 7) {
       await db.execute(_priceCacheDdl);
     }
+    await db.execute(_appSettingsDdl);
   }
 
   Future<void> _ensureCollectionTable(Database db) async {
@@ -98,6 +100,7 @@ class DatabaseService {
     // price_cache landed in schema v7; ensure it on every open so
     // older installs gain it without a version bump edge case.
     await db.execute(_priceCacheDdl);
+    await db.execute(_appSettingsDdl);
   }
 
   static const String _collectionDdl = '''
@@ -124,8 +127,35 @@ class DatabaseService {
       PRIMARY KEY (card_id, variant)
     )''';
 
+  static const String _appSettingsDdl = '''
+    CREATE TABLE IF NOT EXISTS app_settings (
+      key TEXT PRIMARY KEY,
+      value TEXT
+    )''';
+
   /// SQLite-backed [PriceCacheStore] for [PricingService].
   PriceCacheStore get priceCacheStore => _DatabasePriceCacheStore(this);
+
+  Future<String?> getSetting(String key) async {
+    final db = await database;
+    final rows = await db.query('app_settings',
+        where: 'key = ?', whereArgs: [key], limit: 1);
+    if (rows.isEmpty) return null;
+    return rows.first['value'] as String?;
+  }
+
+  Future<void> setSetting(String key, String? value) async {
+    final db = await database;
+    if (value == null || value.isEmpty) {
+      await db.delete('app_settings', where: 'key = ?', whereArgs: [key]);
+    } else {
+      await db.insert(
+        'app_settings',
+        {'key': key, 'value': value},
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+    }
+  }
 
   Future<CachedPrice?> readCachedPrice(String cardId, String variantKey) async {
     final db = await database;
@@ -437,7 +467,7 @@ class DatabaseService {
       } else {
         usd = seen[key];
       }
-      final unit = usd ?? card.priceForVariant(item.variant);
+      final unit = usd ?? 0.0;
       sum += unit * item.count;
     }
     return sum;

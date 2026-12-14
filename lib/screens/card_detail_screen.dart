@@ -4,7 +4,6 @@ import '../core/app_theme.dart';
 import '../core/card_access_policy.dart';
 import '../database/database_service.dart';
 import '../models/card_model.dart';
-import '../services/pricing_service.dart';
 import '../widgets/card_face.dart';
 import '../widgets/foil_overlay.dart';
 import '../widgets/locked_card_tile.dart';
@@ -19,11 +18,7 @@ class CardDetailScreen extends StatefulWidget {
   final CardModel card;
   final CardVariant? initialVariant;
 
-  const CardDetailScreen({
-    super.key,
-    required this.card,
-    this.initialVariant,
-  });
+  const CardDetailScreen({super.key, required this.card, this.initialVariant});
 
   @override
   State<CardDetailScreen> createState() => _CardDetailScreenState();
@@ -34,66 +29,13 @@ class _CardDetailScreenState extends State<CardDetailScreen> {
   late CardVariant _variant;
   Map<String, int> _counts = const {};
   bool _loaded = false;
-  CardPrice? _price;
-  bool _priceLoading = true;
 
   @override
   void initState() {
     super.initState();
-    _variant = (widget.initialVariant ??
-            CardVariant.defaultFor(widget.card))
+    _variant = (widget.initialVariant ?? CardVariant.defaultFor(widget.card))
         .normalize(widget.card);
     _reload();
-    _loadPrice();
-  }
-
-  Future<void> _loadPrice() async {
-    final card = widget.card;
-    final v = _variant;
-    final price =
-        await PricingService.instance.fetchPriceForCard(card, v);
-    if (!mounted) return;
-    setState(() {
-      _price = price;
-      _priceLoading = false;
-    });
-  }
-
-  String get _marketLabel {
-    if (_priceLoading) return 'Market: …';
-    final p = _price;
-    if (p == null || !p.hasAny) return 'Market: No price available';
-    if (p.usd != null) {
-      return 'Market: ${AppTheme.formatCurrency(p.usd!)}';
-    }
-    return 'Market: No price available';
-  }
-
-  String get _marketEachLabel {
-    if (_priceLoading) return '…';
-    final p = _price;
-    if (p == null || p.usd == null) return 'No price available';
-    return AppTheme.formatCurrency(p.usd!);
-  }
-
-  String get _eurSubLabel {
-    final p = _price;
-    if (p == null || p.eur == null) return '';
-    return '€${p.eur!.toStringAsFixed(2)}';
-  }
-
-  String? get _priceMetaLabel {
-    final p = _price;
-    if (p == null) return null;
-    final bits = <String>[];
-    if (p.variantUsed.isNotEmpty) bits.add(p.variantUsed);
-    if (p.updatedAt != null) {
-      final d = p.updatedAt!;
-      bits.add(
-          'Updated ${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}');
-    }
-    if (p.fromCache) bits.add('cached');
-    return bits.isEmpty ? null : bits.join(' · ');
   }
 
   Future<void> _reload() async {
@@ -109,8 +51,7 @@ class _CardDetailScreenState extends State<CardDetailScreen> {
     // until the quantity stepper calls _change, and reopening either
     // entry point re-derives the saved variant from the counts.
     if (widget.initialVariant == null && mounted) {
-      final saved =
-          CardVariant.savedOrDefaultFor(widget.card, _counts);
+      final saved = CardVariant.savedOrDefaultFor(widget.card, _counts);
       if (saved != _variant) {
         setState(() => _variant = saved);
       }
@@ -168,8 +109,10 @@ class _CardDetailScreenState extends State<CardDetailScreen> {
                         builder: (_) => const AddCardScreen(),
                       ),
                     ),
-                    child: const Text('Add a card',
-                        style: TextStyle(color: Color(0xFFFFFFFF))),
+                    child: const Text(
+                      'Add a card',
+                      style: TextStyle(color: Color(0xFFFFFFFF)),
+                    ),
                   ),
                   CupertinoButton(
                     onPressed: () => Navigator.of(context).pop(),
@@ -184,7 +127,14 @@ class _CardDetailScreenState extends State<CardDetailScreen> {
     }
     final card = widget.card;
     final element = ElementColors.forCard(card.cleanName);
-    final variants = CardVariant.availableOn(card);
+    // Only variants the user OWNS are shown/selectable here; locked
+    // variants' data never reaches this screen.
+    final ownedVariants = CardVariant.availableOn(card)
+        .where((v) => (_counts['${card.id}_${v.dbKey}'] ?? 0) > 0)
+        .toList();
+    final variants = ownedVariants.isNotEmpty
+        ? ownedVariants
+        : CardVariant.availableOn(card);
 
     return CupertinoPageScaffold(
       backgroundColor: AppTheme.background,
@@ -200,8 +150,10 @@ class _CardDetailScreenState extends State<CardDetailScreen> {
                 children: [
                   // Transparent custom header bar over pastel background
                   Padding(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 4,
+                    ),
                     child: Stack(
                       alignment: Alignment.center,
                       children: [
@@ -209,28 +161,39 @@ class _CardDetailScreenState extends State<CardDetailScreen> {
                           alignment: Alignment.centerLeft,
                           child: CupertinoButton(
                             padding: const EdgeInsets.symmetric(
-                                horizontal: 8, vertical: 6),
+                              horizontal: 8,
+                              vertical: 6,
+                            ),
                             onPressed: () => Navigator.of(context).pop(),
                             child: const Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                Icon(CupertinoIcons.chevron_left,
-                                    size: 19, color: AppTheme.brandIndigo),
+                                Icon(
+                                  CupertinoIcons.chevron_left,
+                                  size: 19,
+                                  color: AppTheme.brandIndigo,
+                                ),
                                 SizedBox(width: 2),
-                                Text('Collection',
-                                    style: TextStyle(
-                                        color: AppTheme.brandIndigo,
-                                        fontSize: 16,
-                                        fontWeight: FontWeight.w500)),
+                                Text(
+                                  'Collection',
+                                  style: TextStyle(
+                                    color: AppTheme.brandIndigo,
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
                               ],
                             ),
                           ),
                         ),
-                        const Text('Card details',
-                            style: TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.w700,
-                                color: AppTheme.textPrimary)),
+                        const Text(
+                          'Card details',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                            color: AppTheme.textPrimary,
+                          ),
+                        ),
                       ],
                     ),
                   ),
@@ -269,29 +232,7 @@ class _CardDetailScreenState extends State<CardDetailScreen> {
             child: ListView(
               padding: const EdgeInsets.fromLTRB(20, 20, 20, 28),
               children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(card.setName.toUpperCase(), style: AppTheme.eyebrow),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: element.card,
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: element.accent.withValues(alpha: 0.3)),
-                      ),
-                      child: Text(
-                        _marketLabel,
-                        style: TextStyle(
-                          fontFamily: '.SF Pro Display',
-                          fontSize: 12,
-                          fontWeight: FontWeight.w800,
-                          color: element.accent,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
+                Text(card.setName.toUpperCase(), style: AppTheme.eyebrow),
                 const SizedBox(height: 4),
                 Text(card.displayName, style: AppTheme.largeTitle),
                 const SizedBox(height: 12),
@@ -302,39 +243,66 @@ class _CardDetailScreenState extends State<CardDetailScreen> {
                   runSpacing: 6,
                   children: [
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 4,
+                      ),
                       decoration: BoxDecoration(
                         color: AppTheme.brandIndigoMuted,
                         borderRadius: BorderRadius.circular(8),
                       ),
                       child: Text(
                         card.category.label,
-                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.brandIndigo),
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: AppTheme.brandIndigo,
+                        ),
                       ),
                     ),
                     if (card.hp != null) ...[
                       Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 4,
+                        ),
                         decoration: BoxDecoration(
-                          color: const Color(0xFFFFEBEE),
+                          color: const CupertinoDynamicColor.withBrightness(
+                            color: Color(0xFFFFEBEE),
+                            darkColor: Color(0xFF3A1A1A),
+                          ),
                           borderRadius: BorderRadius.circular(8),
                         ),
                         child: Text(
                           'HP ${card.hp}',
-                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: Color(0xFFC62828)),
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
+                            color: CupertinoDynamicColor.withBrightness(
+                              color: Color(0xFFC62828),
+                              darkColor: Color(0xFFFF8A80),
+                            ),
+                          ),
                         ),
                       ),
                     ],
                     if (card.subTypes.isNotEmpty) ...[
                       Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 4,
+                        ),
                         decoration: BoxDecoration(
                           color: AppTheme.surfaceAlt,
                           borderRadius: BorderRadius.circular(8),
                         ),
                         child: Text(
                           card.subTypes.join(', '),
-                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppTheme.textSecondary),
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: AppTheme.textSecondary,
+                          ),
                         ),
                       ),
                     ],
@@ -351,18 +319,15 @@ class _CardDetailScreenState extends State<CardDetailScreen> {
                       for (final v in variants)
                         CupertinoButton(
                           padding: const EdgeInsets.symmetric(
-                              horizontal: 14, vertical: 7),
+                            horizontal: 14,
+                            vertical: 7,
+                          ),
                           color: v == _variant
                               ? AppTheme.brandIndigo
                               : AppTheme.surface,
                           borderRadius: BorderRadius.circular(16),
                           onPressed: () {
-                            setState(() {
-                              _variant = v;
-                              _price = null;
-                              _priceLoading = true;
-                            });
-                            _loadPrice();
+                            setState(() => _variant = v);
                           },
                           child: Text(
                             _variantLabel(v),
@@ -392,43 +357,33 @@ class _CardDetailScreenState extends State<CardDetailScreen> {
                       _hairline(),
                       _row('Rarity', card.rarity),
                       _hairline(),
-                      _row('Illustrator', 'Illus. ${card.illustrator ?? card.artist}'),
+                      _row(
+                        'Illustrator',
+                        'Illus. ${card.illustrator ?? card.artist}',
+                      ),
                       _hairline(),
                       _row('Set code', card.setCode),
                       _hairline(),
                       _row('Variant', _variantLabel(_variant)),
                       _hairline(),
-                      _row('Market value (each)', _marketEachLabel),
-                      if (_eurSubLabel.isNotEmpty || _priceMetaLabel != null) ...[
-                        _hairline(),
-                        _row(
-                          'Cardmarket (EUR)',
-                          [
-                            if (_eurSubLabel.isNotEmpty) _eurSubLabel,
-                            ?_priceMetaLabel,
-                          ].join(' · '),
-                        ),
-                      ],
-                      _hairline(),
-                      _row(
-                          'Total value',
-                          _price?.usd == null
-                              ? 'No price available'
-                              : AppTheme.formatCurrency(
-                                  _price!.usd! * _owned)),
-                      _hairline(),
                       Padding(
                         padding: const EdgeInsets.symmetric(
-                            horizontal: 16, vertical: 12),
+                          horizontal: 16,
+                          vertical: 12,
+                        ),
                         child: Row(
                           children: [
                             const Expanded(
-                              child: Text('Quantity owned',
-                                  style: AppTheme.subhead),
+                              child: Text(
+                                'Quantity owned',
+                                style: AppTheme.subhead,
+                              ),
                             ),
                             Container(
                               padding: const EdgeInsets.symmetric(
-                                  horizontal: 10, vertical: 4),
+                                horizontal: 10,
+                                vertical: 4,
+                              ),
                               decoration: BoxDecoration(
                                 color: AppTheme.brandIndigoMuted,
                                 borderRadius: BorderRadius.circular(10),
@@ -455,8 +410,10 @@ class _CardDetailScreenState extends State<CardDetailScreen> {
                 // Stepper card to add / remove physical copies
                 Container(
                   decoration: AppTheme.cardSurface(radius: 16),
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 10,
+                  ),
                   child: Row(
                     children: [
                       const Expanded(
@@ -508,25 +465,25 @@ class _CardDetailScreenState extends State<CardDetailScreen> {
   }
 
   Widget _row(String label, String value) => Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
-        child: Row(
-          children: [
-            Expanded(child: Text(label, style: AppTheme.subhead)),
-            Text(
-              value,
-              style: const TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.w600,
-                color: AppTheme.textPrimary,
-              ),
-            ),
-          ],
+    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+    child: Row(
+      children: [
+        Expanded(child: Text(label, style: AppTheme.subhead)),
+        Text(
+          value,
+          style: const TextStyle(
+            fontSize: 14,
+            fontWeight: FontWeight.w600,
+            color: AppTheme.textPrimary,
+          ),
         ),
-      );
+      ],
+    ),
+  );
 
   Widget _hairline() => Container(
-        height: 0.5,
-        margin: const EdgeInsets.only(left: 16),
-        color: AppTheme.separator,
-      );
+    height: 0.5,
+    margin: const EdgeInsets.only(left: 16),
+    color: AppTheme.separator,
+  );
 }

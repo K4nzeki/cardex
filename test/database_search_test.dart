@@ -1,5 +1,8 @@
+import 'dart:convert';
+
 import 'package:cardex/database/database_service.dart';
 import 'package:cardex/models/card_model.dart';
+import 'package:cardex/services/pricing_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'catalog_fixture.dart';
@@ -128,8 +131,33 @@ void main() {
 
   test('totalPortfolioValue calculates sum of owned cards correctly', () async {
     final db = DatabaseService.instance;
+    // Seed a fresh cached USD price so the total is deterministic
+    // offline (fetchPriceForCard returns the <24h cache row first).
+    PricingService.instance.attachCache(db.priceCacheStore);
+    PricingService.instance.debugFetchJson = (uri, {apiKey}) async {
+      return (
+        200,
+        jsonEncode({
+          'id': 'sv03.5-001',
+          'localId': '001',
+          'pricing': {
+            'tcgplayer': {
+              'unit': 'USD',
+              'updated': '2026-12-14T00:00:00Z',
+              'normal': {
+                'marketPrice': 3.00,
+                'midPrice': 3.10,
+              },
+            },
+            'cardmarket': null,
+          },
+        }),
+        <String, String>{},
+      );
+    };
+
     await db.addCopies('sv03.5-001', CardVariant.normal, 2);
     final portfolioVal = await db.totalPortfolioValue();
-    expect(portfolioVal, greaterThan(0.0));
+    expect(portfolioVal, closeTo(6.00, 0.01));
   });
 }

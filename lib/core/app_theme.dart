@@ -5,23 +5,43 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 /// Features a light, warm palette (`#F8F7F3`), bold indigo brand accent (`#4138C2`),
 /// and soft pastel card surfaces for the elemental Pokémon types.
 abstract final class AppTheme {
-  // Main surfaces
-  static const Color background = Color(0xFFF8F7F3);
-  static const Color backgroundAlt = Color(0xFFF5F4F0);
-  static const Color surface = Color(0xFFFFFFFF);
-  static const Color surfaceAlt = Color(0xFFF0EFEA);
-  static const Color separator = Color(0xFFE5E3DC);
+  // Main surfaces — dynamic so CupertinoTheme brightness flips them in dark mode.
+  // Light values are unchanged; darkColor gives readable dark surfaces.
+  static const Color background = CupertinoDynamicColor.withBrightness(
+    color: Color(0xFFF8F7F3),
+    darkColor: Color(0xFF000000),
+  );
+  static const Color backgroundAlt = CupertinoDynamicColor.withBrightness(
+    color: Color(0xFFF5F4F0),
+    darkColor: Color(0xFF1C1C1E),
+  );
+  static const Color surface = CupertinoDynamicColor.withBrightness(
+    color: Color(0xFFFFFFFF),
+    darkColor: Color(0xFF1C1C1E),
+  );
+  static const Color surfaceAlt = CupertinoDynamicColor.withBrightness(
+    color: Color(0xFFF0EFEA),
+    darkColor: Color(0xFF2C2C2E),
+  );
+  static const Color separator = CupertinoDynamicColor.withBrightness(
+    color: Color(0xFFE5E3DC),
+    darkColor: Color(0xFF38383A),
+  );
 
   // Brand & actions (from Figma banner, primary buttons)
   static const Color brandIndigo = Color(0xFF4138C2);
   static const Color brandIndigoLight = Color(0xFF5A52D5);
-  static const Color brandIndigoMuted = Color(0xFFECEBFA);
+  static const Color brandIndigoMuted = CupertinoDynamicColor.withBrightness(
+    color: Color(0xFFECEBFA),
+    darkColor: Color(0xFF2C2C4A),
+  );
   static const Color brandIndigoText = Color(0xFF4138C2);
 
-  // Typography colors
-  static const Color textPrimary = Color(0xFF141416);
-  static const Color textSecondary = Color(0xFF6B6A71);
-  static const Color textMuted = Color(0xFF9B9AA1);
+  // Typography colors — resolved from the Cupertino system palette so
+  // text stays readable in both brightnesses.
+  static const Color textPrimary = CupertinoColors.label;
+  static const Color textSecondary = CupertinoColors.secondaryLabel;
+  static const Color textMuted = CupertinoColors.tertiaryLabel;
   static const Color textWhite = Color(0xFFFFFFFF);
 
   // Element theme palettes (new naming: tint, accent)
@@ -161,6 +181,41 @@ abstract final class AppTheme {
     ),
   );
 
+  static const CupertinoThemeData cupertinoDark = CupertinoThemeData(
+    brightness: Brightness.dark,
+    primaryColor: brandIndigoLight,
+    primaryContrastingColor: textWhite,
+    scaffoldBackgroundColor: background,
+    barBackgroundColor: Color(0xE61C1C1E),
+    textTheme: CupertinoTextThemeData(
+      primaryColor: textPrimary,
+      textStyle: TextStyle(
+        fontFamily: '.SF Pro Text',
+        fontSize: 17,
+        color: textPrimary,
+      ),
+      navTitleTextStyle: TextStyle(
+        fontFamily: '.SF Pro Text',
+        fontSize: 17,
+        fontWeight: FontWeight.w600,
+        color: textPrimary,
+      ),
+      actionTextStyle: TextStyle(
+        fontFamily: '.SF Pro Text',
+        fontSize: 17,
+        color: brandIndigoLight,
+      ),
+      tabLabelTextStyle: TextStyle(
+        fontFamily: '.SF Pro Text',
+        fontSize: 10,
+        color: textSecondary,
+      ),
+    ),
+  );
+
+  static CupertinoThemeData cupertinoTheme(Brightness brightness) =>
+      brightness == Brightness.dark ? cupertinoDark : cupertino;
+
   static const TextStyle largeTitle = TextStyle(
     fontFamily: '.SF Pro Display',
     fontSize: 34,
@@ -235,12 +290,12 @@ abstract final class AppTheme {
     FontWeight fontWeight = FontWeight.w700,
     Color color = textPrimary,
   }) => TextStyle(
-        fontFamily: '.SF Pro Display',
-        fontSize: fontSize,
-        fontWeight: fontWeight,
-        color: color,
-        fontFeatures: const [FontFeature.tabularFigures()],
-      );
+    fontFamily: '.SF Pro Display',
+    fontSize: fontSize,
+    fontWeight: fontWeight,
+    color: color,
+    fontFeatures: const [FontFeature.tabularFigures()],
+  );
 
   static String formatCurrency(double value, {String symbol = '\$'}) {
     return '$symbol${value.toStringAsFixed(2)}';
@@ -264,10 +319,10 @@ abstract final class AppTheme {
   static const EdgeInsets pagePadding = EdgeInsets.symmetric(horizontal: 16);
 
   static BoxDecoration cardSurface({double radius = 16}) => BoxDecoration(
-        color: surface,
-        borderRadius: BorderRadius.circular(radius),
-        border: Border.all(color: separator, width: 0.5),
-      );
+    color: surface,
+    borderRadius: BorderRadius.circular(radius),
+    border: Border.all(color: separator, width: 0.5),
+  );
 }
 
 /// Element type palette container supporting all 18 Pokémon element types.
@@ -286,9 +341,13 @@ class ElementColors {
 
   static ElementColors forCard(String cleanName) {
     final lower = cleanName.toLowerCase();
-    
+
     // 1. Lightning / Electric
-    if (lower.contains('pikachu') || lower.contains('miraidon') || lower.contains('zapdos') || lower.contains('raichu') || lower.contains('electabuzz')) {
+    if (lower.contains('pikachu') ||
+        lower.contains('miraidon') ||
+        lower.contains('zapdos') ||
+        lower.contains('raichu') ||
+        lower.contains('electabuzz')) {
       return const ElementColors(
         background: Color(0xFFFDF4C8),
         card: Color(0xFFF9EDB2),
@@ -297,7 +356,11 @@ class ElementColors {
       );
     }
     // 2. Grass
-    if (lower.contains('bulbasaur') || lower.contains('ivysaur') || lower.contains('venusaur') || lower.contains('flabebe') || lower.contains('caterpie')) {
+    if (lower.contains('bulbasaur') ||
+        lower.contains('ivysaur') ||
+        lower.contains('venusaur') ||
+        lower.contains('flabebe') ||
+        lower.contains('caterpie')) {
       return const ElementColors(
         background: Color(0xFFE8F2E4),
         card: Color(0xFFE1EEDB),
@@ -306,7 +369,11 @@ class ElementColors {
       );
     }
     // 3. Fire
-    if (lower.contains('charmander') || lower.contains('charmeleon') || lower.contains('charizard') || lower.contains('vulpix') || lower.contains('flareon')) {
+    if (lower.contains('charmander') ||
+        lower.contains('charmeleon') ||
+        lower.contains('charizard') ||
+        lower.contains('vulpix') ||
+        lower.contains('flareon')) {
       return const ElementColors(
         background: Color(0xFFFBECE1),
         card: Color(0xFFF4DECC),
@@ -315,7 +382,11 @@ class ElementColors {
       );
     }
     // 4. Water
-    if (lower.contains('squirtle') || lower.contains('wartortle') || lower.contains('blastoise') || lower.contains('gyarados') || lower.contains('vaporeon')) {
+    if (lower.contains('squirtle') ||
+        lower.contains('wartortle') ||
+        lower.contains('blastoise') ||
+        lower.contains('gyarados') ||
+        lower.contains('vaporeon')) {
       return const ElementColors(
         background: Color(0xFFEAF0FC),
         card: Color(0xFFDAE4F7),
@@ -324,7 +395,10 @@ class ElementColors {
       );
     }
     // 5. Psychic
-    if (lower.contains('mew') || lower.contains('gardevoir') || lower.contains('mewtwo') || lower.contains('alakazam')) {
+    if (lower.contains('mew') ||
+        lower.contains('gardevoir') ||
+        lower.contains('mewtwo') ||
+        lower.contains('alakazam')) {
       return const ElementColors(
         background: Color(0xFFF3EAFB),
         card: Color(0xFFE8DAF7),
@@ -333,7 +407,9 @@ class ElementColors {
       );
     }
     // 6. Dragon
-    if (lower.contains('rayquaza') || lower.contains('dragonite') || lower.contains('garchomp')) {
+    if (lower.contains('rayquaza') ||
+        lower.contains('dragonite') ||
+        lower.contains('garchomp')) {
       return const ElementColors(
         background: Color(0xFFFAF4E6),
         card: Color(0xFFF5EBD6),
@@ -342,7 +418,9 @@ class ElementColors {
       );
     }
     // 7. Fairy
-    if (lower.contains('clefairy') || lower.contains('jigglypuff') || lower.contains('sylveon')) {
+    if (lower.contains('clefairy') ||
+        lower.contains('jigglypuff') ||
+        lower.contains('sylveon')) {
       return const ElementColors(
         background: Color(0xFFFFF0F5),
         card: Color(0xFFFCE4EC),
@@ -351,7 +429,9 @@ class ElementColors {
       );
     }
     // 8. Darkness
-    if (lower.contains('umbreon') || lower.contains('darkrai') || lower.contains('gengar')) {
+    if (lower.contains('umbreon') ||
+        lower.contains('darkrai') ||
+        lower.contains('gengar')) {
       return const ElementColors(
         background: Color(0xFFEFEFF2),
         card: Color(0xFFE2E4E9),
@@ -360,7 +440,9 @@ class ElementColors {
       );
     }
     // 9. Steel / Metal
-    if (lower.contains('steelix') || lower.contains('scizor') || lower.contains('metagross')) {
+    if (lower.contains('steelix') ||
+        lower.contains('scizor') ||
+        lower.contains('metagross')) {
       return const ElementColors(
         background: Color(0xFFF0F4F8),
         card: Color(0xFFE5EAEF),
@@ -377,4 +459,3 @@ class ElementColors {
     );
   }
 }
-

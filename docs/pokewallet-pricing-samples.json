@@ -1,0 +1,59 @@
+{
+  "_note": "Real Pok\u00e9Wallet /search?q=sv110 response captured 2026-12-14 with a live key (key not stored). Lapras V SV110: TCGdex USD is null, Pok\u00e9Wallet TCGPlayer market_price is 3.82 (Holofoil). card_number prints SV110/SV122.",
+  "query": "sv110",
+  "results": [
+    {
+      "id": "pk_9928ae116a5612e6e5a0898f229eb7e3480e3a684688c9d07cf6d40c58b2fb0bcb53861fc6f3ac55cef5dfaa59975e1de4e342",
+      "card_info": {
+        "name": "Lapras V",
+        "clean_name": "Lapras V",
+        "set_name": "Shining Fates: Shiny Vault",
+        "set_code": "SHFSV",
+        "set_id": "2781",
+        "card_number": "SV110/SV122",
+        "rarity": "Shiny Holo Rare",
+        "product_type": "card"
+      },
+      "tcgplayer": {
+        "prices": [
+          {
+            "low_price": 2.98,
+            "mid_price": 4.48,
+            "high_price": 19.99,
+            "updated_at": "2026-12-14T05:00:55.832712",
+            "market_price": 3.82,
+            "direct_low_price": 4.98,
+            "sub_type_name": "Holofoil"
+          }
+        ],
+        "url": "https://www.tcgplayer.com/product/232501"
+      },
+      "cardmarket": {
+        "product_name": "Lapras V",
+        "prices": [
+          {
+            "avg": 4.25,
+            "low": 1.5,
+            "avg1": 3.64,
+            "avg7": 4.68,
+            "avg30": 4.24,
+            "trend": 4.39,
+            "updated_at": "2026-12-14T04:01:07.913272",
+            "variant_type": "normal"
+          },
+          {
+            "avg": null,
+            "low": null,
+            "avg1": 9.27,
+            "avg7": 9.21,
+            "avg30": 9.74,
+            "trend": 8.46,
+            "updated_at": "2026-12-14T04:01:07.913272",
+            "variant_type": "holo"
+          }
+        ],
+        "product_url": "https://www.cardmarket.com/en/Pokemon/Products/Singles/Shining-Fates/Lapras-V"
+      }
+    }
+  ]
+}

@@ -55,3 +55,6 @@ app.*.map.json
 tools/.cache/
 tools/out/
 
+
+# PokéWallet API key (build-time only, never commit)
+pokewallet.env

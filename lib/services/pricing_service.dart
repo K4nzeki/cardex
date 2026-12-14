@@ -2,9 +2,10 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import '../database/database_service.dart';
 import '../models/card_model.dart';
 
-/// Real market price for one card printing + finish, from TCGdex.
+/// Real market price for one card printing + finish, from TCGdex or PokéWallet.
 class CardPrice {
   final double? usd;
   final double? eur;
@@ -113,6 +114,68 @@ CardPrice? parseTcgdexPricing(
   );
 }
 
+CardPrice? parsePokewalletPricing(
+  Map<String, dynamic>? jsonBody,
+  CardVariant variant,
+) {
+  if (jsonBody == null || jsonBody.isEmpty) return null;
+  final tcg = jsonBody['tcgplayer'];
+  if (tcg is! Map) return null;
+
+  final pricesList = tcg['prices'];
+  if (pricesList is! List) return null;
+
+  final groups = <String, Map<String, dynamic>>{};
+  DateTime? updatedAt;
+
+  for (final p in pricesList) {
+    if (p is! Map) continue;
+    final subType = (p['sub_type_name'] as String? ?? '').toLowerCase();
+    final dt = _asDate(p['updated_at']);
+    if (dt != null) updatedAt = dt;
+
+    String key = 'normal';
+    if (subType.contains('holo') && !subType.contains('reverse')) {
+      key = 'holofoil';
+    } else if (subType.contains('reverse')) {
+      key = 'reverse-holofoil';
+    } else if (subType.contains('1st') || subType.contains('first')) {
+      key = '1st-edition';
+    } else if (subType.contains('normal') || subType.contains('unlimited')) {
+      key = 'normal';
+    }
+    groups[key] = p.cast<String, dynamic>();
+  }
+
+  double? usd;
+  String? usedKey;
+  final wanted = tcgplayerKeyFor(variant);
+  final candidates = <String>[
+    ?wanted,
+    ..._fallbackOrder.where((k) => k != wanted),
+  ];
+
+  for (final key in candidates) {
+    final g = groups[key];
+    if (g == null) continue;
+    final value = _asDouble(g['market_price']) ?? _asDouble(g['mid_price']);
+    if (value != null) {
+      usd = value;
+      usedKey = key;
+      break;
+    }
+  }
+
+  if (usd == null) return null;
+  return CardPrice(
+    usd: usd,
+    eur: null,
+    variantUsed: usedKey ?? 'pokewallet',
+    updatedAt: updatedAt,
+    source: 'PokéWallet',
+  );
+}
+
 class TcgdexCardDetail {
   final String id;
   final String? localId;
@@ -120,17 +183,24 @@ class TcgdexCardDetail {
   const TcgdexCardDetail({required this.id, this.localId, this.pricing});
 }
 
-typedef PricingFetch = Future<(int, String)> Function(Uri uri);
+typedef PricingFetch = Future<(int, String, Map<String, String>)> Function(Uri uri, {String? apiKey});
 
-Future<(int, String)> _defaultFetchJson(Uri uri) async {
+Future<(int, String, Map<String, String>)> _defaultFetchJson(Uri uri, {String? apiKey}) async {
   final client = HttpClient()
     ..connectionTimeout = const Duration(seconds: 10);
   try {
     final req = await client.getUrl(uri).timeout(const Duration(seconds: 10));
     req.headers.set('User-Agent', 'CardexApp/1.0');
+    if (apiKey != null && apiKey.isNotEmpty) {
+      req.headers.set('X-API-Key', apiKey);
+    }
     final resp = await req.close().timeout(const Duration(seconds: 10));
     final body = await resp.transform(utf8.decoder).join();
-    return (resp.statusCode, body);
+    final headers = <String, String>{};
+    resp.headers.forEach((name, values) {
+      if (values.isNotEmpty) headers[name] = values.first;
+    });
+    return (resp.statusCode, body, headers);
   } finally {
     client.close(force: true);
   }
@@ -152,14 +222,14 @@ class PricingService {
     PricingFetch? fetchJson,
     this._cache,
     this._timeout = const Duration(seconds: 10),
-    this._cacheMaxAge = const Duration(hours: 6),
+    this._cacheMaxAge = const Duration(hours: 24),
   })  : _fetchJson = fetchJson ?? _defaultFetchJson;
 
   PricingService._shared()
       : _fetchJson = _defaultFetchJson,
         _cache = null,
         _timeout = const Duration(seconds: 10),
-        _cacheMaxAge = const Duration(hours: 6);
+        _cacheMaxAge = const Duration(hours: 24);
 
   static final PricingService instance = PricingService._shared();
 
@@ -168,31 +238,76 @@ class PricingService {
   final Duration _timeout;
   final Duration _cacheMaxAge;
 
+  final Map<String, Future<CardPrice?>> _inFlight = {};
+
   void attachCache(PriceCacheStore store) => _cache = store;
 
   set debugFetchJson(PricingFetch f) => _fetchJsonOverride = f;
   PricingFetch? _fetchJsonOverride;
   PricingFetch get _fetch => _fetchJsonOverride ?? _fetchJson;
 
-  static Uri cardUri(String setId, String localId) => Uri.parse(
+  static Uri tcgdexUri(String setId, String localId) => Uri.parse(
         'https://api.tcgdex.net/v2/en/cards/'
         '${Uri.encodeComponent(setId)}-${Uri.encodeComponent(localId)}',
       );
+
+  static Uri pokewalletSearchUri(String query) => Uri.parse(
+        'https://api.pokewallet.io/search?q=${Uri.encodeComponent(query)}',
+      );
+
+  Future<String?> _getApiKey() async {
+    try {
+      const envKey = String.fromEnvironment('POKEWALLET_API_KEY');
+      if (envKey.isNotEmpty) return envKey;
+      return await DatabaseService.instance.getSetting('pokewallet_api_key');
+    } catch (_) {
+      return null;
+    }
+  }
 
   Future<CardPrice?> fetchPrice(
     String setId,
     String localId,
     CardVariant variant, {
     String? cardId,
+    String? cleanName,
   }) async {
     final variantKey = variant.dbKey;
     final cacheCardId = cardId ?? '$setId-$localId';
+    final inflightKey = '$cacheCardId-$variantKey';
+
+    if (_inFlight.containsKey(inflightKey)) {
+      return _inFlight[inflightKey]!;
+    }
+
+    final future = _fetchPriceInner(setId, localId, variant, cacheCardId, variantKey, cleanName);
+    _inFlight[inflightKey] = future;
+    try {
+      return await future;
+    } finally {
+      _inFlight.remove(inflightKey);
+    }
+  }
+
+  Future<CardPrice?> _fetchPriceInner(
+    String setId,
+    String localId,
+    CardVariant variant,
+    String cacheCardId,
+    String variantKey,
+    String? cleanName,
+  ) async {
+    final cached = await _readCache(cacheCardId, variantKey);
+    if (cached != null &&
+        DateTime.now().difference(cached.fetchedAt) <= _cacheMaxAge) {
+      return cached.price.copyWith(fromCache: true);
+    }
 
     TcgdexCardDetail? detail;
     for (var attempt = 0; attempt < 2; attempt++) {
       try {
-        final uri = cardUri(setId, localId);
-        final (status, body) = await _fetch(uri).timeout(_timeout);
+        final uri = tcgdexUri(setId, localId);
+        final (status, body, _) = await _fetch(uri).timeout(_timeout);
         if (status == 404) {
           detail = null;
           break;
@@ -216,9 +331,49 @@ class PricingService {
       }
     }
 
-    CardPrice? parsed;
-    if (detail != null) {
-      parsed = parseTcgdexPricing(detail.pricing, variant);
+    CardPrice? parsed = detail != null ? parseTcgdexPricing(detail.pricing, variant) : null;
+
+    if (parsed == null || parsed.usd == null) {
+      final apiKey = await _getApiKey();
+      if (apiKey != null && apiKey.isNotEmpty) {
+        for (var attempt = 0; attempt < 2; attempt++) {
+          try {
+            final query = cleanName != null && cleanName.isNotEmpty
+                ? '$cleanName $localId'
+                : '$setId $localId';
+            final uri = pokewalletSearchUri(query);
+            final (status, body, _) = await _fetch(uri, apiKey: apiKey).timeout(_timeout);
+            if (status == 429) {
+              break;
+            }
+            if (status == 200) {
+              final decoded = jsonDecode(body);
+              if (decoded is Map<String, dynamic>) {
+                final results = decoded['results'] as List? ?? [];
+                for (final r in results) {
+                  if (r is Map<String, dynamic>) {
+                    final info = r['card_info'] as Map<String, dynamic>? ?? {};
+                    final num = (info['card_number'] as String? ?? '').trim();
+                    // PokéWallet prints "SV110/SV122"; the catalog's
+                    // localId is "SV110". Accept exact, bare, or the
+                    // part before '/' on either side.
+                    final bareNum = num.split('/').first.trim().toLowerCase();
+                    final want = localId.split('/').first.trim().toLowerCase();
+                    if (bareNum == want ||
+                        num.toLowerCase() == localId.toLowerCase()) {
+                      parsed = parsePokewalletPricing(r, variant);
+                      if (parsed != null && parsed.usd != null) break;
+                    }
+                  }
+                }
+              }
+            }
+            if (parsed != null && parsed.usd != null) break;
+          } catch (_) {
+            if (attempt == 0) continue;
+          }
+        }
+      }
     }
 
     if (parsed != null) {
@@ -226,11 +381,10 @@ class PricingService {
       return parsed;
     }
 
-    final cached = await _readCache(cacheCardId, variantKey);
-    if (cached != null &&
-        DateTime.now().difference(cached.fetchedAt) <= _cacheMaxAge) {
+    if (cached != null) {
       return cached.price.copyWith(fromCache: true);
     }
+
     return null;
   }
 
@@ -240,12 +394,12 @@ class PricingService {
   ) async {
     final localId = card.number.trim();
     var price = await fetchPrice(card.expansionId, localId, variant,
-        cardId: card.id);
+        cardId: card.id, cleanName: card.cleanName);
     if (price != null) return price;
     final bare = localId.split('/').first.trim();
     if (bare.isNotEmpty && bare != localId) {
       price = await fetchPrice(card.expansionId, bare, variant,
-          cardId: card.id);
+          cardId: card.id, cleanName: card.cleanName);
     }
     return price;
   }
@@ -268,6 +422,3 @@ class PricingService {
 
 String formatUsdPrice(double? usd) =>
     usd == null ? 'No price available' : '\$${usd.toStringAsFixed(2)}';
-
-String formatEurPrice(double? eur) =>
-    eur == null ? '' : '€${eur.toStringAsFixed(2)}';

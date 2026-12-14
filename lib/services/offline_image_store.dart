@@ -141,24 +141,5 @@ class OfflineImageStore {
     _initialized = false;
   }
 
-  /// Deletes all imported `.webp` files and bumps [revision].
-  Future<void> deleteAll() async {
-    final dir = _dir;
-    if (dir == null) return;
-    if (await dir.exists()) {
-      await for (final entity in dir.list(followLinks: false)) {
-        if (entity is File) {
-          try {
-            await entity.delete();
-          } catch (_) {
-            // Best effort: one undeletable file must not block the rest.
-          }
-        }
-      }
-    }
-    await refreshIndex();
-    revision.value++;
-  }
-
   void bumpRevision() => revision.value++;
 }

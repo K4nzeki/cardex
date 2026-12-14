@@ -156,3 +156,5 @@ Reply with: the packages and versions added and the APK size change; test counts
 - Change the catalog DB, the Python fingerprint algorithm, or the add-card flow.
 - Auto-add scanned cards to the collection without the user's tap.
 - Commit anything.
+
+after this is done, move this file to cardex/prompt/done/

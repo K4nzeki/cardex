@@ -5,9 +5,34 @@ import 'package:cardex/core/app_theme.dart';
 void main() {
   group('AppTheme surfaces + brand', () {
     test('background, alt background and brand are the spec values', () {
-      expect(AppTheme.background, const Color(0xFFF8F7F3));
-      expect(AppTheme.backgroundAlt, const Color(0xFFF5F4F0));
+      final bg = AppTheme.background as CupertinoDynamicColor;
+      expect(bg.color, const Color(0xFFF8F7F3));
+      final bgAlt = AppTheme.backgroundAlt as CupertinoDynamicColor;
+      expect(bgAlt.color, const Color(0xFFF5F4F0));
       expect(AppTheme.brandIndigo, const Color(0xFF4138C2));
+    });
+
+    testWidgets('dark theme resolves to dark background', (tester) async {
+      late BuildContext captured;
+      await tester.pumpWidget(
+        CupertinoApp(
+          theme: AppTheme.cupertinoDark,
+          home: Builder(
+            builder: (context) {
+              captured = context;
+              return const SizedBox.shrink();
+            },
+          ),
+        ),
+      );
+      await tester.pump();
+      final resolved = CupertinoDynamicColor.resolve(
+        AppTheme.background,
+        captured,
+      );
+      expect(resolved, isNot(const Color(0xFFF8F7F3)));
+      final theme = CupertinoTheme.of(captured);
+      expect(theme.brightness, Brightness.dark);
     });
   });
 
