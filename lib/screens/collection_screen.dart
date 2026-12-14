@@ -9,6 +9,7 @@ import '../services/pricing_service.dart';
 import '../widgets/card_face.dart';
 import 'add_card_screen.dart';
 import 'card_detail_screen.dart';
+import 'scanner_screen.dart';
 
 /// Screen 01: "My collection" from the Poké Vault Figma design.
 ///
@@ -74,8 +75,10 @@ class _CollectionScreenState extends State<CollectionScreen> {
       if (!seen.add(key)) continue;
       // Custom-value items never need a live price.
       if (item.customValue != null) continue;
-      final price = await PricingService.instance
-          .fetchPriceForCard(card, item.variant);
+      final price = await PricingService.instance.fetchPriceForCard(
+        card,
+        item.variant,
+      );
       if (!mounted) return;
       setState(() => _prices[key] = price);
     }
@@ -88,6 +91,14 @@ class _CollectionScreenState extends State<CollectionScreen> {
     if (result == true) {
       _reload();
     }
+  }
+
+  Future<void> _openScanner() async {
+    await Navigator.of(context).push<void>(
+      CupertinoPageRoute<void>(builder: (_) => const ScannerScreen()),
+    );
+    // Cards may have been added via the scanner result sheet.
+    if (mounted) _reload();
   }
 
   @override
@@ -146,14 +157,21 @@ class _CollectionScreenState extends State<CollectionScreen> {
                   SliverToBoxAdapter(
                     child: Padding(
                       padding: const EdgeInsets.symmetric(
-                          horizontal: 32, vertical: 48),
+                        horizontal: 32,
+                        vertical: 48,
+                      ),
                       child: Column(
                         children: [
-                          const Icon(CupertinoIcons.exclamationmark_circle,
-                              size: 54, color: AppTheme.textMuted),
+                          const Icon(
+                            CupertinoIcons.exclamationmark_circle,
+                            size: 54,
+                            color: AppTheme.textMuted,
+                          ),
                           const SizedBox(height: 14),
-                          const Text('Could not load your vault',
-                              style: AppTheme.headline),
+                          const Text(
+                            'Could not load your vault',
+                            style: AppTheme.headline,
+                          ),
                           const SizedBox(height: 6),
                           const Text(
                             'The database failed to open. Tap retry to try again.',
@@ -171,8 +189,10 @@ class _CollectionScreenState extends State<CollectionScreen> {
                               });
                               _reload();
                             },
-                            child: const Text('Retry',
-                                style: TextStyle(color: Color(0xFFFFFFFF))),
+                            child: const Text(
+                              'Retry',
+                              style: TextStyle(color: Color(0xFFFFFFFF)),
+                            ),
                           ),
                         ],
                       ),
@@ -181,11 +201,17 @@ class _CollectionScreenState extends State<CollectionScreen> {
                 else if (_items.isEmpty)
                   const SliverToBoxAdapter(
                     child: Padding(
-                      padding: EdgeInsets.symmetric(horizontal: 32, vertical: 48),
+                      padding: EdgeInsets.symmetric(
+                        horizontal: 32,
+                        vertical: 48,
+                      ),
                       child: Column(
                         children: [
-                          Icon(CupertinoIcons.collections,
-                              size: 54, color: AppTheme.textMuted),
+                          Icon(
+                            CupertinoIcons.collections,
+                            size: 54,
+                            color: AppTheme.textMuted,
+                          ),
                           SizedBox(height: 14),
                           Text('Your vault is empty', style: AppTheme.headline),
                           SizedBox(height: 6),
@@ -202,21 +228,19 @@ class _CollectionScreenState extends State<CollectionScreen> {
                   SliverPadding(
                     padding: const EdgeInsets.symmetric(horizontal: 20),
                     sliver: SliverGrid(
-                      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                        crossAxisCount: 2,
-                        crossAxisSpacing: 12,
-                        mainAxisSpacing: 12,
-                        // 63:88 card ratio (0.716) so the whole card —
-                        // VMAX banner to bottom border — fits the stage.
-                        childAspectRatio: 63 / 88,
-                      ),
-                      delegate: SliverChildBuilderDelegate(
-                        (context, index) {
-                          final (card, item) = _items[index];
-                          return _buildCardTile(card, item);
-                        },
-                        childCount: _items.length,
-                      ),
+                      gridDelegate:
+                          const SliverGridDelegateWithFixedCrossAxisCount(
+                            crossAxisCount: 2,
+                            crossAxisSpacing: 12,
+                            mainAxisSpacing: 12,
+                            // 63:88 card ratio (0.716) so the whole card —
+                            // VMAX banner to bottom border — fits the stage.
+                            childAspectRatio: 63 / 88,
+                          ),
+                      delegate: SliverChildBuilderDelegate((context, index) {
+                        final (card, item) = _items[index];
+                        return _buildCardTile(card, item);
+                      }, childCount: _items.length),
                     ),
                   ),
                 const SliverToBoxAdapter(child: SizedBox(height: 92)),
@@ -226,29 +250,67 @@ class _CollectionScreenState extends State<CollectionScreen> {
               left: 20,
               right: 20,
               bottom: 14,
-              child: SizedBox(
-                width: double.infinity,
-                child: CupertinoButton(
-                  color: AppTheme.brandIndigo,
-                  borderRadius: BorderRadius.circular(14),
-                  padding: const EdgeInsets.symmetric(vertical: 15),
-                  onPressed: _openAddCard,
-                  child: const Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(CupertinoIcons.add, size: 19, color: Color(0xFFFFFFFF)),
-                      SizedBox(width: 8),
-                      Text(
-                        'Add card',
-                        style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w700,
-                          color: Color(0xFFFFFFFF),
-                        ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SizedBox(
+                    width: double.infinity,
+                    child: CupertinoButton(
+                      color: AppTheme.brandIndigo,
+                      borderRadius: BorderRadius.circular(14),
+                      padding: const EdgeInsets.symmetric(vertical: 15),
+                      onPressed: _openScanner,
+                      child: const Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(
+                            CupertinoIcons.camera_fill,
+                            size: 19,
+                            color: Color(0xFFFFFFFF),
+                          ),
+                          SizedBox(width: 8),
+                          Text(
+                            'Scan card',
+                            style: TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFFFFFFFF),
+                            ),
+                          ),
+                        ],
                       ),
-                    ],
+                    ),
                   ),
-                ),
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    width: double.infinity,
+                    child: CupertinoButton(
+                      color: AppTheme.brandIndigo,
+                      borderRadius: BorderRadius.circular(14),
+                      padding: const EdgeInsets.symmetric(vertical: 15),
+                      onPressed: _openAddCard,
+                      child: const Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(
+                            CupertinoIcons.add,
+                            size: 19,
+                            color: Color(0xFFFFFFFF),
+                          ),
+                          SizedBox(width: 8),
+                          Text(
+                            'Add card',
+                            style: TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFFFFFFFF),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
           ],
@@ -320,7 +382,10 @@ class _CollectionScreenState extends State<CollectionScreen> {
                 Row(
                   children: [
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 4,
+                      ),
                       decoration: BoxDecoration(
                         color: const Color(0x28FFFFFF),
                         borderRadius: BorderRadius.circular(10),
@@ -336,7 +401,10 @@ class _CollectionScreenState extends State<CollectionScreen> {
                     ),
                     const SizedBox(width: 8),
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 4,
+                      ),
                       decoration: BoxDecoration(
                         color: const Color(0x38FFD54F),
                         borderRadius: BorderRadius.circular(10),
@@ -380,10 +448,16 @@ class _CollectionScreenState extends State<CollectionScreen> {
                   decoration: BoxDecoration(
                     color: const Color(0xFF4138C2),
                     shape: BoxShape.circle,
-                    border: Border.all(color: const Color(0xFFFFFFFF), width: 2),
+                    border: Border.all(
+                      color: const Color(0xFFFFFFFF),
+                      width: 2,
+                    ),
                   ),
-                  child: const Icon(CupertinoIcons.circle_fill,
-                      color: Color(0xFFFFEE58), size: 10),
+                  child: const Icon(
+                    CupertinoIcons.circle_fill,
+                    color: Color(0xFFFFEE58),
+                    size: 10,
+                  ),
                 ),
               ),
             ),
@@ -405,7 +479,8 @@ class _CollectionScreenState extends State<CollectionScreen> {
       onTap: () async {
         await Navigator.of(context).push(
           CupertinoPageRoute<void>(
-            builder: (_) => CardDetailScreen(card: card, initialVariant: item.variant),
+            builder: (_) =>
+                CardDetailScreen(card: card, initialVariant: item.variant),
           ),
         );
         _reload();
@@ -458,7 +533,9 @@ class _CollectionScreenState extends State<CollectionScreen> {
                         left: 8,
                         child: Container(
                           padding: const EdgeInsets.symmetric(
-                              horizontal: 6, vertical: 2),
+                            horizontal: 6,
+                            vertical: 2,
+                          ),
                           decoration: BoxDecoration(
                             color: AppTheme.surface.withValues(alpha: 0.92),
                             borderRadius: BorderRadius.circular(8),
@@ -486,7 +563,9 @@ class _CollectionScreenState extends State<CollectionScreen> {
                         right: 8,
                         child: Container(
                           padding: const EdgeInsets.symmetric(
-                              horizontal: 7, vertical: 2),
+                            horizontal: 7,
+                            vertical: 2,
+                          ),
                           decoration: BoxDecoration(
                             color: AppTheme.surface,
                             borderRadius: BorderRadius.circular(10),
@@ -544,8 +623,11 @@ class _CollectionScreenState extends State<CollectionScreen> {
                         ],
                       ),
                     ),
-                    const Icon(CupertinoIcons.chevron_right,
-                        size: 14, color: AppTheme.textMuted),
+                    const Icon(
+                      CupertinoIcons.chevron_right,
+                      size: 14,
+                      color: AppTheme.textMuted,
+                    ),
                   ],
                 ),
               ),

@@ -45,6 +45,9 @@ dependencies:
   archive: ^4.7.1
   http: ^1.7.0
   file_picker: ^13.6.3
+  camera: ^0.12.2
+  google_mlkit_text_recognition: ^1.0.3
+  opencv_dart: ^2.3.3
 
 dev_dependencies:
   flutter_test:
