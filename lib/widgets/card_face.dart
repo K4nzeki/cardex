@@ -23,9 +23,10 @@ class CardFace extends StatelessWidget {
   /// the detail hero keeps full quality.
   final bool thumbnail;
 
-  /// Detail-screen framing: `contain` letterboxes the whole card
-  /// inside its fixed aspect-ratio box (zero zoom/crop on tap or
-  /// variant switch); tiles keep `cover`.
+  /// `contain` letterboxes the whole card inside its container
+  /// (zero zoom/crop) — the default everywhere so VMAX/full-art
+  /// images with varying source dimensions are never cropped.
+  /// Callers may still pass `cover` explicitly if ever needed.
   final BoxFit fit;
 
   const CardFace({
@@ -35,7 +36,7 @@ class CardFace extends StatelessWidget {
     this.tilt = 0,
     this.foilIntensity = 0.55,
     this.thumbnail = true,
-    this.fit = BoxFit.cover,
+    this.fit = BoxFit.contain,
   });
 
   @override
@@ -104,6 +105,8 @@ class CardFace extends StatelessWidget {
   }
 
   Widget _placeholder() {
+    // CardBack already enforces 63:88; in a `contain` grid stage it
+    // centers on the neutral background instead of stretching.
     return const CardBack();
   }
 }

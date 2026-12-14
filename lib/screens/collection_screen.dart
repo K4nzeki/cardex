@@ -187,7 +187,9 @@ class _CollectionScreenState extends State<CollectionScreen> {
                         crossAxisCount: 2,
                         crossAxisSpacing: 12,
                         mainAxisSpacing: 12,
-                        childAspectRatio: 0.78,
+                        // 63:88 card ratio (0.716) so the whole card —
+                        // VMAX banner to bottom border — fits the stage.
+                        childAspectRatio: 63 / 88,
                       ),
                       delegate: SliverChildBuilderDelegate(
                         (context, index) {
@@ -402,18 +404,30 @@ class _CollectionScreenState extends State<CollectionScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // Upper pastel orbit stage + mini card + +N pill
+              // Upper stage: neutral background + uniform 63:88 card
+              // container so contain-letterboxed images (any source
+              // size, incl. VMAX/full-art) center cleanly uncropped.
               Expanded(
                 child: Container(
                   width: double.infinity,
                   color: element.card,
+                  padding: const EdgeInsets.all(8),
                   child: Stack(
                     alignment: Alignment.center,
                     children: [
-                      CardFace(
-                        card: card,
-                        variant: item.variant,
-                        thumbnail: true,
+                      Center(
+                        child: AspectRatio(
+                          aspectRatio: 63 / 88,
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(10),
+                            child: CardFace(
+                              card: card,
+                              variant: item.variant,
+                              thumbnail: true,
+                              fit: BoxFit.contain,
+                            ),
+                          ),
+                        ),
                       ),
                       Positioned(
                         top: 8,
