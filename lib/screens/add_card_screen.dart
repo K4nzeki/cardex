@@ -4,6 +4,7 @@ import '../core/app_theme.dart';
 import '../core/card_access_policy.dart';
 import '../database/database_service.dart';
 import '../models/card_model.dart';
+import '../services/pricing_service.dart';
 import '../widgets/card_face.dart';
 ///
 /// Fields:
@@ -31,6 +32,8 @@ class _AddCardScreenState extends State<AddCardScreen> {
   int _quantity = 1;
   bool _searching = false;
   int _searchSeq = 0;
+  CardPrice? _price;
+  bool _priceLoading = false;
 
   @override
   void initState() {
@@ -40,6 +43,7 @@ class _AddCardScreenState extends State<AddCardScreen> {
       _searchController.text =
           '${widget.initialCard!.displayName} ${widget.initialCard!.number}';
       _selectedVariant = CardVariant.defaultFor(widget.initialCard!);
+      _loadPriceFor(widget.initialCard!, _selectedVariant);
     } else {
       _searchController.text = 'Pikachu 025';
       _lookupCard('Pikachu 025');
@@ -80,6 +84,30 @@ class _AddCardScreenState extends State<AddCardScreen> {
         _matchedCard = null;
       }
     });
+    final matched = _matchedCard;
+    if (matched != null) {
+      _loadPriceFor(matched, _selectedVariant);
+    } else {
+      setState(() {
+        _price = null;
+        _priceLoading = false;
+      });
+    }
+  }
+
+  Future<void> _loadPriceFor(CardModel card, CardVariant variant) async {
+    setState(() {
+      _priceLoading = true;
+    });
+    final price =
+        await PricingService.instance.fetchPriceForCard(card, variant);
+    if (!mounted) return;
+    // Ignore stale results if the matched card/variant changed.
+    if (card.id != _matchedCard?.id || variant != _selectedVariant) return;
+    setState(() {
+      _price = price;
+      _priceLoading = false;
+    });
   }
 
   Future<void> _saveCard() async {
@@ -96,10 +124,29 @@ class _AddCardScreenState extends State<AddCardScreen> {
   }
 
   String _calculateSubtotal() {
-    final unit = _matchedCard != null
-        ? _matchedCard!.priceForVariant(_selectedVariant)
-        : 2.50;
-    return AppTheme.formatCurrency(unit * _quantity);
+    final usd = _price?.usd;
+    if (usd == null) return 'No price available';
+    return AppTheme.formatCurrency(usd * _quantity);
+  }
+
+  String get _eurLine {
+    final eur = _price?.eur;
+    if (eur == null) return '';
+    return '€${eur.toStringAsFixed(2)} · Cardmarket';
+  }
+
+  String? get _priceMetaLine {
+    final p = _price;
+    if (p == null) return null;
+    final bits = <String>[];
+    if (p.variantUsed.isNotEmpty) bits.add(p.variantUsed);
+    if (p.updatedAt != null) {
+      final d = p.updatedAt!;
+      bits.add(
+          'Updated ${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}');
+    }
+    if (p.fromCache) bits.add('cached');
+    return bits.isEmpty ? null : bits.join(' · ');
   }
 
   @override
@@ -342,6 +389,8 @@ class _AddCardScreenState extends State<AddCardScreen> {
                         key: ValueKey('variant-${variant.name}'),
                         onTap: () {
                           setState(() => _selectedVariant = variant);
+                          final m = _matchedCard;
+                          if (m != null) _loadPriceFor(m, variant);
                         },
                         child: Container(
                           padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
@@ -429,13 +478,36 @@ class _AddCardScreenState extends State<AddCardScreen> {
                         ),
                       ),
                       const SizedBox(width: 16),
-                      Text(
-                        'Subtotal: ${_calculateSubtotal()}',
-                        style: const TextStyle(
-                          fontFamily: '.SF Pro Display',
-                          fontSize: 15,
-                          fontWeight: FontWeight.w800,
-                          color: AppTheme.brandIndigo,
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              _priceLoading
+                                  ? 'Subtotal: …'
+                                  : 'Subtotal: ${_calculateSubtotal()}',
+                              style: const TextStyle(
+                                fontFamily: '.SF Pro Display',
+                                fontSize: 15,
+                                fontWeight: FontWeight.w800,
+                                color: AppTheme.brandIndigo,
+                              ),
+                            ),
+                            if (_eurLine.isNotEmpty ||
+                                _priceMetaLine != null) ...[
+                              const SizedBox(height: 2),
+                              Text(
+                                [
+                                  if (_eurLine.isNotEmpty) _eurLine,
+                                  ?_priceMetaLine,
+                                ].join(' · '),
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  color: AppTheme.textMuted,
+                                ),
+                              ),
+                            ],
+                          ],
                         ),
                       ),
                     ],

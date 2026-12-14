@@ -1,0 +1,208 @@
+{
+  "_note": "Trimmed real TCGdex responses (2026-12-14): identity + variants + pricing only. Full payloads have image/set/variants_detailed duplicating pricing.",
+  "base1-4": {
+    "id": "base1-4",
+    "name": "Charizard",
+    "localId": "4",
+    "set": {
+      "cardCount": {
+        "official": 102,
+        "total": 102
+      },
+      "id": "base1",
+      "logo": "https://assets.tcgdex.net/en/base/base1/logo",
+      "name": "Base Set"
+    },
+    "variants": {
+      "firstEdition": true,
+      "holo": true,
+      "normal": false,
+      "reverse": false,
+      "wPromo": false
+    },
+    "pricing": {
+      "cardmarket": {
+        "updated": "2026-12-14T09:53:00.956Z",
+        "unit": "EUR",
+        "idProduct": 273699,
+        "avg": 394.16,
+        "low": 85,
+        "trend": 228.19,
+        "avg1": 296.24,
+        "avg7": 310.13,
+        "avg30": 360.56,
+        "avg-holo": null,
+        "low-holo": null,
+        "trend-holo": 123.63,
+        "avg1-holo": 207.4,
+        "avg7-holo": 129.55,
+        "avg30-holo": 202.71
+      },
+      "tcgplayer": {
+        "unit": "USD",
+        "updated": "2026-12-14T09:53:00.242Z",
+        "holofoil": {
+          "productId": 42382,
+          "lowPrice": 516.09,
+          "midPrice": 625.4,
+          "highPrice": 3499.1,
+          "marketPrice": 991.32,
+          "directLowPrice": 1199.98
+        }
+      }
+    }
+  },
+  "swsh4.5sv-SV110": {
+    "id": "swsh4.5sv-SV110",
+    "name": "Lapras V",
+    "localId": "SV110",
+    "set": {
+      "cardCount": {
+        "official": 122,
+        "total": 122
+      },
+      "id": "swsh4.5sv",
+      "name": "Shining Fates Shiny Vault"
+    },
+    "variants": {
+      "firstEdition": false,
+      "holo": true,
+      "normal": false,
+      "reverse": false,
+      "wPromo": false
+    },
+    "pricing": {
+      "cardmarket": {
+        "updated": "2026-12-14T09:53:00.303Z",
+        "unit": "EUR",
+        "idProduct": 539938,
+        "avg": 4.25,
+        "low": 1.5,
+        "trend": 4.39,
+        "avg1": 3.64,
+        "avg7": 4.68,
+        "avg30": 4.24,
+        "avg-holo": null,
+        "low-holo": null,
+        "trend-holo": 8.46,
+        "avg1-holo": 9.27,
+        "avg7-holo": 9.21,
+        "avg30-holo": 9.74
+      },
+      "tcgplayer": null
+    }
+  },
+  "swsh9-046": {
+    "id": "swsh9-046",
+    "name": "Electabuzz",
+    "localId": "046",
+    "set": {
+      "cardCount": {
+        "official": 172,
+        "total": 186
+      },
+      "id": "swsh9",
+      "logo": "https://assets.tcgdex.net/en/swsh/swsh9/logo",
+      "name": "Brilliant Stars",
+      "symbol": "https://assets.tcgdex.net/univ/swsh/swsh9/symbol"
+    },
+    "variants": {
+      "firstEdition": false,
+      "holo": false,
+      "normal": true,
+      "reverse": true,
+      "wPromo": false
+    },
+    "pricing": {
+      "cardmarket": {
+        "updated": "2026-12-14T09:53:00.379Z",
+        "unit": "EUR",
+        "idProduct": 608496,
+        "avg": 0.03,
+        "low": 0.02,
+        "trend": 0.03,
+        "avg1": 0.05,
+        "avg7": 0.03,
+        "avg30": 0.03,
+        "avg-holo": 0.15,
+        "low-holo": 0.02,
+        "trend-holo": 0.16,
+        "avg1-holo": 0.02,
+        "avg7-holo": 0.16,
+        "avg30-holo": 0.16
+      },
+      "tcgplayer": {
+        "unit": "USD",
+        "updated": "2026-12-14T09:53:23.240Z",
+        "reverse-holofoil": {
+          "productId": 263750,
+          "lowPrice": 0.03,
+          "midPrice": 0.25,
+          "highPrice": 14.89,
+          "marketPrice": 0.22,
+          "directLowPrice": 0.03
+        },
+        "normal": {
+          "productId": 263750,
+          "lowPrice": 0.01,
+          "midPrice": 0.15,
+          "highPrice": 19.56,
+          "marketPrice": 0.12,
+          "directLowPrice": 0.01
+        }
+      }
+    }
+  },
+  "base1-58": {
+    "id": "base1-58",
+    "name": "Pikachu",
+    "localId": "58",
+    "set": {
+      "cardCount": {
+        "official": 102,
+        "total": 102
+      },
+      "id": "base1",
+      "logo": "https://assets.tcgdex.net/en/base/base1/logo",
+      "name": "Base Set"
+    },
+    "variants": {
+      "firstEdition": true,
+      "holo": false,
+      "normal": true,
+      "reverse": false,
+      "wPromo": false
+    },
+    "pricing": {
+      "cardmarket": {
+        "updated": "2026-12-14T09:53:00.771Z",
+        "unit": "EUR",
+        "idProduct": 273753,
+        "avg": 8.23,
+        "low": 0.1,
+        "trend": 5.35,
+        "avg1": 6.22,
+        "avg7": 6.66,
+        "avg30": 6.79,
+        "avg-holo": null,
+        "low-holo": null,
+        "trend-holo": 36.37,
+        "avg1-holo": 1,
+        "avg7-holo": 42.86,
+        "avg30-holo": 22.72
+      },
+      "tcgplayer": {
+        "unit": "USD",
+        "updated": "2026-12-14T09:53:00.242Z",
+        "normal": {
+          "productId": 42402,
+          "lowPrice": 1.99,
+          "midPrice": 5.52,
+          "highPrice": 1000,
+          "marketPrice": 5.49,
+          "directLowPrice": 4.4
+        }
+      }
+    }
+  }
+}

@@ -1,8 +1,10 @@
 import 'dart:async';
 
+import 'package:cardex/database/database_service.dart';
 import 'package:cardex/services/image_download_service.dart';
 import 'package:cardex/services/offline_image_store.dart';
 import 'package:cardex/services/ownership_service.dart';
+import 'package:cardex/services/pricing_service.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 
 import 'core/app_theme.dart';
@@ -14,6 +16,7 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await OfflineImageStore.instance.init();
   await OwnershipService.instance.init();
+  PricingService.instance.attachCache(DatabaseService.instance.priceCacheStore);
   runApp(const CardexApp());
   // Backfill downloads for owned cards missing local images (and drop
   // any local files for cards no longer owned). Fire-and-forget:

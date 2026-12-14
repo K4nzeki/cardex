@@ -4,6 +4,7 @@ import '../core/app_theme.dart';
 import '../core/card_access_policy.dart';
 import '../database/database_service.dart';
 import '../models/card_model.dart';
+import '../services/pricing_service.dart';
 import '../widgets/card_face.dart';
 import '../widgets/foil_overlay.dart';
 import '../widgets/locked_card_tile.dart';
@@ -33,17 +34,66 @@ class _CardDetailScreenState extends State<CardDetailScreen> {
   late CardVariant _variant;
   Map<String, int> _counts = const {};
   bool _loaded = false;
+  CardPrice? _price;
+  bool _priceLoading = true;
 
   @override
   void initState() {
     super.initState();
-    // Open on the variant passed from Collection (the saved one), or
-    // a valid default when opened from Browse. `_reload` re-resolves
-    // to the saved variant in case none was passed.
     _variant = (widget.initialVariant ??
             CardVariant.defaultFor(widget.card))
         .normalize(widget.card);
     _reload();
+    _loadPrice();
+  }
+
+  Future<void> _loadPrice() async {
+    final card = widget.card;
+    final v = _variant;
+    final price =
+        await PricingService.instance.fetchPriceForCard(card, v);
+    if (!mounted) return;
+    setState(() {
+      _price = price;
+      _priceLoading = false;
+    });
+  }
+
+  String get _marketLabel {
+    if (_priceLoading) return 'Market: …';
+    final p = _price;
+    if (p == null || !p.hasAny) return 'Market: No price available';
+    if (p.usd != null) {
+      return 'Market: ${AppTheme.formatCurrency(p.usd!)}';
+    }
+    return 'Market: No price available';
+  }
+
+  String get _marketEachLabel {
+    if (_priceLoading) return '…';
+    final p = _price;
+    if (p == null || p.usd == null) return 'No price available';
+    return AppTheme.formatCurrency(p.usd!);
+  }
+
+  String get _eurSubLabel {
+    final p = _price;
+    if (p == null || p.eur == null) return '';
+    return '€${p.eur!.toStringAsFixed(2)}';
+  }
+
+  String? get _priceMetaLabel {
+    final p = _price;
+    if (p == null) return null;
+    final bits = <String>[];
+    if (p.variantUsed.isNotEmpty) bits.add(p.variantUsed);
+    if (p.updatedAt != null) {
+      final d = p.updatedAt!;
+      bits.add(
+          'Updated ${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}');
+    }
+    if (p.fromCache) bits.add('cached');
+    return bits.isEmpty ? null : bits.join(' · ');
   }
 
   Future<void> _reload() async {
@@ -231,7 +281,7 @@ class _CardDetailScreenState extends State<CardDetailScreen> {
                         border: Border.all(color: element.accent.withValues(alpha: 0.3)),
                       ),
                       child: Text(
-                        'Market: ${AppTheme.formatCurrency(card.priceForVariant(_variant))}',
+                        _marketLabel,
                         style: TextStyle(
                           fontFamily: '.SF Pro Display',
                           fontSize: 12,
@@ -306,7 +356,14 @@ class _CardDetailScreenState extends State<CardDetailScreen> {
                               ? AppTheme.brandIndigo
                               : AppTheme.surface,
                           borderRadius: BorderRadius.circular(16),
-                          onPressed: () => setState(() => _variant = v),
+                          onPressed: () {
+                            setState(() {
+                              _variant = v;
+                              _price = null;
+                              _priceLoading = true;
+                            });
+                            _loadPrice();
+                          },
                           child: Text(
                             _variantLabel(v),
                             style: TextStyle(
@@ -341,11 +398,24 @@ class _CardDetailScreenState extends State<CardDetailScreen> {
                       _hairline(),
                       _row('Variant', _variantLabel(_variant)),
                       _hairline(),
-                      _row('Market value (each)',
-                          AppTheme.formatCurrency(card.priceForVariant(_variant))),
+                      _row('Market value (each)', _marketEachLabel),
+                      if (_eurSubLabel.isNotEmpty || _priceMetaLabel != null) ...[
+                        _hairline(),
+                        _row(
+                          'Cardmarket (EUR)',
+                          [
+                            if (_eurSubLabel.isNotEmpty) _eurSubLabel,
+                            ?_priceMetaLabel,
+                          ].join(' · '),
+                        ),
+                      ],
                       _hairline(),
-                      _row('Total value',
-                          AppTheme.formatCurrency(card.priceForVariant(_variant) * _owned)),
+                      _row(
+                          'Total value',
+                          _price?.usd == null
+                              ? 'No price available'
+                              : AppTheme.formatCurrency(
+                                  _price!.usd! * _owned)),
                       _hairline(),
                       Padding(
                         padding: const EdgeInsets.symmetric(

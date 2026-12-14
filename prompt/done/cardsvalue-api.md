@@ -83,3 +83,5 @@ WHEN DONE, report:
 - the files you changed
 - the raw `pricing` JSON of one Shiny Vault card
 - anything you could not verify
+
+after this is done, move this file to cardex/prompt/done/

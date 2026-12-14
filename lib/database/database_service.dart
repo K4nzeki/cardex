@@ -15,6 +15,7 @@ import '../data/db/card_catalog_database.dart';
 import '../data/db/card_catalog_matcher.dart';
 import '../models/card_model.dart';
 import '../services/ownership_service.dart';
+import '../services/pricing_service.dart';
 
 /// The app's writable store: the user's binder only.
 ///
@@ -37,7 +38,7 @@ class DatabaseService {
   /// in-memory database factory instead of platform channels.
   static DatabaseFactory? debugDatabaseFactory;
 
-  static const int _schemaVersion = 6;
+  static const int _schemaVersion = 7;
 
   Database? _db;
   Future<Database>? _opening;
@@ -82,14 +83,21 @@ class DatabaseService {
 
   Future<void> _createSchema(Database db, int version) async {
     await db.execute(_collectionDdl);
+    await db.execute(_priceCacheDdl);
   }
 
   Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
     await db.execute(_collectionDdl);
+    if (oldVersion < 7) {
+      await db.execute(_priceCacheDdl);
+    }
   }
 
   Future<void> _ensureCollectionTable(Database db) async {
     await db.execute(_collectionDdl);
+    // price_cache landed in schema v7; ensure it on every open so
+    // older installs gain it without a version bump edge case.
+    await db.execute(_priceCacheDdl);
   }
 
   static const String _collectionDdl = '''
@@ -100,6 +108,63 @@ class DatabaseService {
       custom_value REAL,
       PRIMARY KEY (card_id, variant)
     )''';
+
+  /// STEP 5 cache: one row per (card, variant). usd/eur nullable —
+  /// NULL means "no data", never coerced to 0 downstream.
+  static const String _priceCacheDdl = '''
+    CREATE TABLE IF NOT EXISTS price_cache (
+      card_id TEXT NOT NULL,
+      variant TEXT NOT NULL,
+      usd REAL,
+      eur REAL,
+      variant_used TEXT,
+      source TEXT,
+      price_updated_at TEXT,
+      fetched_at TEXT NOT NULL,
+      PRIMARY KEY (card_id, variant)
+    )''';
+
+  /// SQLite-backed [PriceCacheStore] for [PricingService].
+  PriceCacheStore get priceCacheStore => _DatabasePriceCacheStore(this);
+
+  Future<CachedPrice?> readCachedPrice(String cardId, String variantKey) async {
+    final db = await database;
+    final rows = await db.query('price_cache',
+        where: 'card_id = ? AND variant = ?',
+        whereArgs: [cardId, variantKey],
+        limit: 1);
+    if (rows.isEmpty) return null;
+    final r = rows.first;
+    return CachedPrice(
+      CardPrice(
+        usd: (r['usd'] as num?)?.toDouble(),
+        eur: (r['eur'] as num?)?.toDouble(),
+        variantUsed: r['variant_used'] as String? ?? '',
+        updatedAt: DateTime.tryParse(r['price_updated_at'] as String? ?? ''),
+        source: r['source'] as String? ?? 'TCGplayer',
+      ),
+      DateTime.tryParse(r['fetched_at'] as String? ?? '') ?? DateTime.fromMillisecondsSinceEpoch(0),
+    );
+  }
+
+  Future<void> writeCachedPrice(
+      String cardId, String variantKey, CardPrice price, DateTime fetchedAt) async {
+    final db = await database;
+    await db.insert(
+      'price_cache',
+      {
+        'card_id': cardId,
+        'variant': variantKey,
+        'usd': price.usd,
+        'eur': price.eur,
+        'variant_used': price.variantUsed,
+        'source': price.source,
+        'price_updated_at': price.updatedAt?.toIso8601String(),
+        'fetched_at': fetchedAt.toIso8601String(),
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
 
   /// Catalog search, delegated to `CardCatalogMatcher` over the
   /// bundled read-only catalog. Signature unchanged for screens/tests.
@@ -343,13 +408,37 @@ class DatabaseService {
         0;
   }
 
-  /// Total market value sum across all owned items in the collection.
+  /// Running total in USD. Per item, in order:
+  /// 1. user custom override,
+  /// 2. live/cached TCGdex USD market price for the owned finish,
+  /// 3. legacy catalog estimate (`priceForVariant`) — last resort
+  ///    only, preserving the pre-pricing totals for offline vaults
+  ///    and the existing fallback chain. A live price that is
+  ///    genuinely USD-null but EUR-present still counts here via
+  ///    the estimate rather than a fabricated $0.00.
+  /// Display surfaces never use step 3: they show the real price or
+  /// "No price available".
   Future<double> totalPortfolioValue() async {
     final items = await ownedItems();
-    double sum = 0.0;
+    var sum = 0.0;
+    final seen = <String, double?>{};
     for (final (card, item) in items) {
-      final unitValue = item.customValue ?? card.priceForVariant(item.variant);
-      sum += unitValue * item.count;
+      if (item.customValue != null) {
+        sum += item.customValue! * item.count;
+        continue;
+      }
+      final key = '${card.id}_${item.variant.dbKey}';
+      double? usd;
+      if (!seen.containsKey(key)) {
+        final live =
+            await PricingService.instance.fetchPriceForCard(card, item.variant);
+        usd = live?.usd;
+        seen[key] = usd;
+      } else {
+        usd = seen[key];
+      }
+      final unit = usd ?? card.priceForVariant(item.variant);
+      sum += unit * item.count;
     }
     return sum;
   }
@@ -371,4 +460,18 @@ class DatabaseService {
   static bool get isDesktop =>
       !kIsWeb &&
       (Platform.isLinux || Platform.isMacOS || Platform.isWindows);
+}
+
+class _DatabasePriceCacheStore implements PriceCacheStore {
+  final DatabaseService _db;
+  _DatabasePriceCacheStore(this._db);
+
+  @override
+  Future<CachedPrice?> read(String cardId, String variantKey) =>
+      _db.readCachedPrice(cardId, variantKey);
+
+  @override
+  Future<void> write(String cardId, String variantKey, CardPrice price,
+          DateTime fetchedAt) =>
+      _db.writeCachedPrice(cardId, variantKey, price, fetchedAt);
 }
