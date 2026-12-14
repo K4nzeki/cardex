@@ -3,10 +3,14 @@ import 'dart:async';
 import 'package:cupertino_ui/cupertino_ui.dart';
 
 import '../core/app_theme.dart';
+import '../core/card_access_policy.dart';
 import '../database/database_service.dart';
 import '../models/card_model.dart';
+import '../services/ownership_service.dart';
 import '../widgets/card_face.dart';
+import '../widgets/locked_card_tile.dart';
 import '../widgets/skeleton_card.dart';
+import 'add_card_screen.dart';
 import 'card_detail_screen.dart';
 
 /// Browse tab: one unified shorthand search bar (plan §1), quick-filter
@@ -54,7 +58,15 @@ class _BrowseScreenState extends State<BrowseScreen> {
   void initState() {
     super.initState();
     _scrollController.addListener(_onScroll);
+    OwnershipService.instance.revision.addListener(_onOwnershipChanged);
     _search('');
+  }
+
+  void _onOwnershipChanged() {
+    if (!mounted) return;
+    // Re-run the current query so newly owned/unowned cards re-gate
+    // without a restart; typed searches stay owned-only.
+    _search(_query);
   }
 
   /// Infinite scroll: start fetching the next page ~2 rows before the
@@ -69,6 +81,7 @@ class _BrowseScreenState extends State<BrowseScreen> {
 
   @override
   void dispose() {
+    OwnershipService.instance.revision.removeListener(_onOwnershipChanged);
     _scrollController.dispose();
     _debounce?.cancel();
     _controller.dispose();
@@ -84,15 +97,24 @@ class _BrowseScreenState extends State<BrowseScreen> {
     final seq = ++_searchSeq;
     if (!mounted || seq != _searchSeq) return;
     try {
+      final isTypedSearch = query.trim().isNotEmpty;
       final page = await _db.searchCardsPaged(query,
           variant: _variant, offset: 0, limit: _pageSize);
       final counts = await _db.collectionCounts();
       if (!mounted || seq != _searchSeq) return;
+      // Typed Browse search: owned only, filtered BEFORE any UI is
+      // built; hidden-match counts are never exposed. Empty-query
+      // browse keeps the full catalog grid with locked tiles.
+      final visible = isTypedSearch
+          ? page.items
+              .where((c) => canReveal(c.id, CardAccessContext.browse))
+              .toList()
+          : page.items;
       setState(() {
         _query = query;
-        _cards = page.items;
-        _total = page.total;
-        _hasMore = page.hasMore;
+        _cards = visible;
+        _total = isTypedSearch ? visible.length : page.total;
+        _hasMore = isTypedSearch ? false : page.hasMore;
         _counts = counts;
         _loading = false;
         _loadingMore = false;
@@ -273,13 +295,13 @@ class _BrowseScreenState extends State<BrowseScreen> {
                     Icon(CupertinoIcons.search,
                         size: 44, color: AppTheme.tertiaryLabel),
                     const SizedBox(height: 12),
-                    Text(_query.isEmpty ? 'No cards yet' : 'No cards found',
+                    Text(_query.trim().isEmpty ? 'No cards yet' : 'No owned cards match',
                         style: AppTheme.headline),
                     const SizedBox(height: 6),
                     Text(
-                      _query.isEmpty
+                      _query.trim().isEmpty
                           ? 'Your catalog is empty.'
-                          : 'Nothing matches “$_query”. Try fewer filters or a different spelling.',
+                          : 'No owned cards match “$_query”. Try fewer filters or a different spelling.',
                       textAlign: TextAlign.center,
                       style: AppTheme.subhead,
                     ),
@@ -299,7 +321,23 @@ class _BrowseScreenState extends State<BrowseScreen> {
                 ),
                 delegate: SliverChildBuilderDelegate(
                   (context, index) {
-                    final card = _cards[index];
+                    final rawCard = _cards[index];
+                    final item =
+                        toDisplayItem(rawCard, CardAccessContext.browse);
+                    if (item is LockedCardStub) {
+                      return GestureDetector(
+                        onTap: () => showLockedCardSheet(
+                          context,
+                          onAddCard: () => Navigator.of(context).push(
+                            CupertinoPageRoute<bool>(
+                              builder: (_) => const AddCardScreen(),
+                            ),
+                          ),
+                        ),
+                        child: LockedCardTile(stub: item),
+                      );
+                    }
+                    final card = item as CardModel;
                     final owned = _ownedCount(card);
                     final style = AppTheme.typeStyle(card.primaryType);
                     return GestureDetector(

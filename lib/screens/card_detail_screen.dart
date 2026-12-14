@@ -1,10 +1,13 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 
 import '../core/app_theme.dart';
+import '../core/card_access_policy.dart';
 import '../database/database_service.dart';
 import '../models/card_model.dart';
 import '../widgets/card_face.dart';
 import '../widgets/foil_overlay.dart';
+import '../widgets/locked_card_tile.dart';
+import 'add_card_screen.dart';
 
 /// Screens 03–06: "Card details" from the Poké Vault Figma design.
 ///
@@ -63,6 +66,55 @@ class _CardDetailScreenState extends State<CardDetailScreen> {
 
   @override
   Widget build(BuildContext context) {
+    // Deep link / stale state for an unowned card: locked sheet only,
+    // no card data reaches the widget tree.
+    if (!canReveal(widget.card.id, CardAccessContext.detail)) {
+      final stub = LockedCardStub.fromCard(widget.card);
+      return CupertinoPageScaffold(
+        backgroundColor: AppTheme.background,
+        child: SafeArea(
+          child: Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SizedBox(
+                    width: 140,
+                    child: AspectRatio(
+                      aspectRatio: 0.68,
+                      child: LockedCardTile(stub: stub),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  const Text(
+                    'Locked — add or scan this card to unlock it',
+                    textAlign: TextAlign.center,
+                    style: AppTheme.headline,
+                  ),
+                  const SizedBox(height: 16),
+                  CupertinoButton(
+                    color: AppTheme.brandIndigo,
+                    borderRadius: BorderRadius.circular(12),
+                    onPressed: () => Navigator.of(context).push(
+                      CupertinoPageRoute<bool>(
+                        builder: (_) => const AddCardScreen(),
+                      ),
+                    ),
+                    child: const Text('Add a card',
+                        style: TextStyle(color: Color(0xFFFFFFFF))),
+                  ),
+                  CupertinoButton(
+                    onPressed: () => Navigator.of(context).pop(),
+                    child: const Text('Cancel'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
     final card = widget.card;
     final element = ElementColors.forCard(card.cleanName);
     final variants = CardVariant.availableOn(card);

@@ -1,6 +1,7 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 
 import '../core/app_theme.dart';
+import '../core/card_access_policy.dart';
 import '../database/database_service.dart';
 import '../models/card_model.dart';
 import '../widgets/card_face.dart';
@@ -102,7 +103,12 @@ class _AddCardScreenState extends State<AddCardScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final card = _matchedCard;
+    // Add-flow exception: the matched card MUST be visible (image +
+    // name/set/number) so it can be confirmed/added. Verified via the
+    // policy in tests; nothing else may use addFlow/scannerConfirm.
+    final revealInAddFlow = _matchedCard == null ||
+        canReveal(_matchedCard!.id, CardAccessContext.addFlow);
+    final card = revealInAddFlow ? _matchedCard : null;
     final element = card != null ? ElementColors.forCard(card.cleanName) : null;
     final availableVariants = card != null
         ? CardVariant.availableOn(card)

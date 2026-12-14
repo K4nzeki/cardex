@@ -67,6 +67,60 @@ class OfflineImageStore {
     _index = names;
   }
 
+  /// File name for a card id: every char outside `[A-Za-z0-9._-]`
+  /// replaced by `_`, plus `.webp`. Matches the Python safe-name rule
+  /// used when the catalog/pack images were built, and is stable even
+  /// for live-fetched URLs ending in `high.webp`.
+  static String fileNameForCardId(String cardId) =>
+      '${cardId.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_')}.webp';
+
+  /// The offline file for [cardId] (by safe file name), or null.
+  File? fileForCardId(String cardId) {
+    final dir = _dir;
+    if (dir == null) return null;
+    final name = fileNameForCardId(cardId);
+    if (!_index.contains(name)) return null;
+    return File(p.join(dir.path, name));
+  }
+
+  /// Saves [bytes] for [cardId] atomically (`.part` then rename) and
+  /// bumps [revision]. Never throws to the caller on I/O failure paths
+  /// guarded by the download service; still best-effort here.
+  Future<void> save(String cardId, List<int> bytes) async {
+    final dir = _dir;
+    if (dir == null) return;
+    await dir.create(recursive: true);
+    final name = fileNameForCardId(cardId);
+    final part = File(p.join(dir.path, '$name.part'));
+    final dest = File(p.join(dir.path, name));
+    await part.writeAsBytes(bytes, flush: true);
+    await part.rename(dest.path);
+    _index = {..._index, name};
+    revision.value++;
+  }
+
+  /// Deletes the local image for [cardId] if present and bumps revision.
+  Future<void> delete(String cardId) async {
+    final dir = _dir;
+    if (dir == null) return;
+    final name = fileNameForCardId(cardId);
+    final file = File(p.join(dir.path, name));
+    try {
+      if (await file.exists()) await file.delete();
+    } catch (_) {}
+    if (_index.contains(name)) {
+      _index = {..._index}..remove(name);
+      revision.value++;
+    }
+  }
+
+  bool hasFileForCardId(String cardId) =>
+      _index.contains(fileNameForCardId(cardId));
+
+  Set<String> get fileNames => Set.unmodifiable(_index);
+
+  String get imagesDirPath => _dir?.path ?? '';
+
   /// The offline file for [imageUrl], or null when not imported.
   /// Never throws (null/empty/unparsable URLs return null).
   File? fileForUrl(String? imageUrl) {

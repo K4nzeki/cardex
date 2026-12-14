@@ -61,6 +61,22 @@ class CardFace extends StatelessWidget {
 
   Widget _image() {
     final path = card.imagePath;
+
+    // Card-id file first (auto-downloaded owned images), then the
+    // legacy URL-segment pack file, then network, then fallback.
+    final byId = OfflineImageStore.instance.fileForCardId(card.id);
+    if (byId != null) {
+      Widget frameBuilder(_, image, progress, _) =>
+          progress == null ? image : const SkeletonCard();
+      return Image.file(
+        byId,
+        fit: BoxFit.cover,
+        cacheWidth: thumbnail ? 360 : null,
+        gaplessPlayback: true,
+        frameBuilder: frameBuilder,
+        errorBuilder: (_, _, _) => _placeholder(),
+      );
+    }
     if (path.isEmpty) return _placeholder();
 
     final file = OfflineImageStore.instance.fileForUrl(path);

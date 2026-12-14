@@ -14,6 +14,7 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart'
 import '../data/db/card_catalog_database.dart';
 import '../data/db/card_catalog_matcher.dart';
 import '../models/card_model.dart';
+import '../services/ownership_service.dart';
 
 /// The app's writable store: the user's binder only.
 ///
@@ -178,6 +179,11 @@ class DatabaseService {
       'ON CONFLICT(card_id, variant) DO UPDATE SET count = count + ?, custom_value = COALESCE(?, custom_value)',
       [cardId, variant.dbKey, count, customValue, count, customValue],
     );
+    try {
+      await OwnershipService.instance.onAdded(cardId);
+    } catch (_) {
+      // Ownership bookkeeping must never break a successful write.
+    }
   }
 
   Future<void> removeCopy(String cardId, CardVariant variant) async {
@@ -192,6 +198,11 @@ class DatabaseService {
           where: 'card_id = ? AND variant = ? AND count <= 0',
           whereArgs: [cardId, variant.dbKey]);
     });
+    try {
+      await OwnershipService.instance.onRemoved(cardId);
+    } catch (_) {
+      // Ownership bookkeeping must never break a successful write.
+    }
   }
 
   /// `"cardId_variantKey" -> copies` for every owned finish.
@@ -210,6 +221,40 @@ class DatabaseService {
     final rows = await db.rawQuery(
         'SELECT DISTINCT card_id FROM collection WHERE count > 0');
     return {for (final r in rows) r['card_id'] as String? ?? ''}..remove('');
+  }
+
+  /// Distinct owned cards per expansion (`exp = owned distinct`), for
+  /// set-level "owned / total" display. Computed from the owned set +
+  /// catalog `expansion_id`, never from per-card UI data.
+  Future<Map<String, int>> ownedCountsByExpansion() async {
+    final owned = await ownedCardIds();
+    if (owned.isEmpty) return const {};
+    final catDb = await CardCatalogDatabase.instance.database;
+    final out = <String, int>{};
+    for (final id in owned) {
+      final rows = await catDb.query('cards',
+          columns: ['expansion_id'], where: 'id = ?', whereArgs: [id], limit: 1);
+      if (rows.isEmpty) continue;
+      final exp = rows.first['expansion_id'] as String? ?? '';
+      if (exp.isEmpty) continue;
+      out[exp] = (out[exp] ?? 0) + 1;
+    }
+    return out;
+  }
+
+  /// Cards in [expansionId] whose ids are in [ids], matched via the
+  /// catalog (used to bound Browse grids to owned/search contexts
+  /// without changing matcher SQL).
+  Future<List<CardModel>> cardsByIdsInExpansion(
+      String expansionId, Set<String> ids) async {
+    if (ids.isEmpty) return const [];
+    final catDb = await CardCatalogDatabase.instance.database;
+    final rows = await catDb.query('cards',
+        where: 'expansion_id = ?', whereArgs: [expansionId]);
+    return [
+      for (final r in rows)
+        if (ids.contains(r['id'] as String? ?? '')) CardModel.fromCatalogMap(r),
+    ];
   }
 
   /// Every owned (card, variant) pair with its copy count and custom

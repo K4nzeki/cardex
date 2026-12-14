@@ -5,17 +5,20 @@ import 'package:archive/archive_io.dart';
 import 'package:http/http.dart' as http;
 
 import 'offline_image_store.dart';
+import 'ownership_service.dart';
 
 class ImportResult {
   final int imported;
   final int skipped;
   final int rejected;
+  final int skippedNotOwned;
   final String? error;
 
   const ImportResult({
     this.imported = 0,
     this.skipped = 0,
     this.rejected = 0,
+    this.skippedNotOwned = 0,
     this.error,
   });
 
@@ -45,6 +48,13 @@ class ImagePackImporter {
     int imported = 0;
     int skipped = 0;
     int rejected = 0;
+    int skippedNotOwned = 0;
+    // Owned file names (safe-name by card id). A pack must never be
+    // able to store images for unowned cards (rule 5).
+    final ownedFileNames = {
+      for (final id in OwnershipService.instance.ownedIds)
+        OfflineImageStore.fileNameForCardId(id),
+    };
 
     try {
       final input = InputFileStream(zipFile.path);
@@ -88,6 +98,7 @@ class ImagePackImporter {
             imported: imported,
             skipped: skipped,
             rejected: rejected,
+            skippedNotOwned: skippedNotOwned,
             error: 'Cancelled',
           );
         }
@@ -107,6 +118,13 @@ class ImagePackImporter {
 
         if (!file.isFile) {
           rejected++;
+          continue;
+        }
+
+        if (!ownedFileNames.contains(name)) {
+          skippedNotOwned++;
+          done++;
+          onProgress?.call(done, total);
           continue;
         }
 
@@ -144,12 +162,14 @@ class ImagePackImporter {
         imported: imported,
         skipped: skipped,
         rejected: rejected,
+        skippedNotOwned: skippedNotOwned,
       );
     } catch (e) {
       return ImportResult(
         imported: imported,
         skipped: skipped,
         rejected: rejected,
+        skippedNotOwned: skippedNotOwned,
         error: e.toString(),
       );
     }

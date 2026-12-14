@@ -129,6 +129,18 @@ python3 tools/make_image_pack.py          # tools/out/packs/cardex-images-v1*.zi
 python3 tools/make_image_pack.py --max-files 50   # small test pack
 ```
 
+
+## Collection visibility & offline images
+
+The app implements "owned-only" visibility for card data and images to enforce ownership gating:
+
+1. **Rule:** If the user OWNS a card (at least one copy in the collection), it is visible and its image is automatically downloaded into app storage for offline access. If the user does NOT own a card, they cannot view its photo or data in normal app screens.
+2. **Locked Tiles:** Browse grid and set lists show a locked icon and collector number only. Tapping them opens a locked sheet; they cannot be opened as card details.
+3. **Exceptions:** Cards are visible in the Add-Card search and scanner confirmation sheet to allow the user to find/add them.
+4. **Policy:** All visibility logic is centralized in `lib/core/card_access_policy.dart`.
+5. **Downloads:** Triggered automatically upon adding a card, at app startup, and upon app resume. Never downloads unowned card images.
+6. **Important Note:** This gating is implemented at the UI layer. The underlying catalog database remains bundled and unchanged in the application package.
+
 Upload the parts to a **GitHub Release** (2 GiB per-asset limit; the
 full v1 pack is a single ~1.75 GiB zip at current counts). In the app:
 **Settings → Offline images → Import from file** (file picker, one part

@@ -5,6 +5,7 @@ import 'package:archive/archive_io.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:cardex/services/image_pack_importer.dart';
 import 'package:cardex/services/offline_image_store.dart';
+import 'package:cardex/services/ownership_service.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -14,6 +15,10 @@ void main() {
   late File zipFile;
 
   setUp(() async {
+    OwnershipService.instance.debugSetOwned('a', true);
+    OwnershipService.instance.debugSetOwned('b', true);
+    OwnershipService.instance.debugSetOwned('c', true);
+
     // Create temp source dir with tiny dummy webp files
     sourceDir = await Directory.systemTemp.createTemp('pack_source_');
     targetDir = await Directory.systemTemp.createTemp('pack_target_');
@@ -86,5 +91,21 @@ void main() {
     final result2 = await ImagePackImporter.instance.importFromZip(zipFile);
     expect(result2.imported, 0);
     expect(result2.skipped, 3);
+  });
+
+  test('importFromZip skips unowned files and counts skippedNotOwned', () async {
+    OwnershipService.instance.debugReset();
+    OwnershipService.instance.debugSetOwned('a', true); // only 'a' owned
+
+    final store = OfflineImageStore.instance;
+    await store.init();
+
+    final result = await ImagePackImporter.instance.importFromZip(zipFile);
+    expect(result.error, isNull);
+    expect(result.imported, 1);
+    expect(result.skippedNotOwned, 2);
+    expect(await File('${targetDir.path}/a.webp').exists(), isTrue);
+    expect(await File('${targetDir.path}/b.webp').exists(), isFalse);
+    expect(await File('${targetDir.path}/c.webp').exists(), isFalse);
   });
 }
