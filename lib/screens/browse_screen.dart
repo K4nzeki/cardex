@@ -55,6 +55,12 @@ class _BrowseScreenState extends State<BrowseScreen> {
   CardVariant? _variant;
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    precacheImage(const AssetImage('assets/images/card_back.png'), context);
+  }
+
+  @override
   void initState() {
     super.initState();
     _scrollController.addListener(_onScroll);
@@ -330,7 +336,6 @@ class _BrowseScreenState extends State<BrowseScreen> {
                       return GestureDetector(
                         onTap: () => showLockedCardSheet(
                           context,
-                          stub: item,
                           onAddCard: () => Navigator.of(context).push(
                             CupertinoPageRoute<bool>(
                               builder: (_) => const AddCardScreen(),

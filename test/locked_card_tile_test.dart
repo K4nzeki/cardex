@@ -1,19 +1,16 @@
 import 'package:cardex/core/card_access_policy.dart';
-import 'package:cardex/core/card_back_resolver.dart';
 import 'package:cardex/models/card_model.dart';
 import 'package:cardex/services/ownership_service.dart';
-import 'package:cardex/widgets/card_back_face.dart';
+import 'package:cardex/widgets/card_back.dart';
 import 'package:cardex/widgets/card_face.dart';
 import 'package:cardex/widgets/locked_card_tile.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-CardModel _card(String id, String expansionId,
-        {String displayName = 'Secret Name'}) =>
-    CardModel(
+CardModel _card(String id, String expansionId) => CardModel(
       id: id,
       cleanName: 'secret',
-      displayName: displayName,
+      displayName: 'Secret Name',
       setCode: 'XXX',
       setName: 'Secret Set',
       number: '042/100',
@@ -35,106 +32,64 @@ Widget _host(Widget child) => CupertinoApp(
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  setUp(() {
-    debugResetCardBackCache();
-    for (final key in const [
-      'international',
-      'japanese',
-      'pocket',
-      'trainer_deck',
-      'ancient_mew',
-      'worlds_deck',
-    ]) {
-      debugSetCardBackAvailable(key, false);
-    }
-    CardBackResolver.instance.reset();
-    OwnershipService.instance.debugReset();
-  });
+  setUp(() => OwnershipService.instance.debugReset());
+  tearDown(() => OwnershipService.instance.debugReset());
 
-  tearDown(() {
-    CardBackResolver.instance.reset();
-    OwnershipService.instance.debugReset();
-    debugResetCardBackCache();
-  });
-
-  testWidgets(
-      '(a) locked tile renders CardBackFace, lock badge, and number',
+  testWidgets('(a) locked tile renders CardBack, lock badge, and number',
       (tester) async {
-    const stub = LockedCardStub(id: 'sv1-042', expansionId: 'sv1', localId: '042/100');
+    const stub =
+        LockedCardStub(id: 'sv1-042', expansionId: 'sv1', localId: '042/100');
     await tester.pumpWidget(_host(const LockedCardTile(stub: stub)));
     await tester.pump();
     expect(tester.takeException(), isNull);
-    expect(find.byType(CardBackFace), findsOneWidget);
+    expect(find.byType(CardBack), findsOneWidget);
+    final back = tester.widget<CardBack>(find.byType(CardBack));
+    expect(back.locked, isTrue);
     expect(find.byType(LockedBadge), findsOneWidget);
     expect(find.byIcon(CupertinoIcons.lock_fill), findsOneWidget);
     expect(find.text('#042/100'), findsOneWidget);
-    expect(kShowLockedCardNumber, isTrue);
   });
 
-  testWidgets('(b) tile tree has no card name and no network image',
-      (tester) async {
+  testWidgets('(b) tile tree has no card name and no art image', (tester) async {
     final card = _card('sv1-042', 'sv1');
     final item = toDisplayItem(card, CardAccessContext.browse);
     expect(item, isA<LockedCardStub>());
-    final stub = item as LockedCardStub;
-    // Stub physically carries no name/art fields.
-    expect(stub.id, 'sv1-042');
-
-    await tester.pumpWidget(_host(LockedCardTile(stub: stub)));
+    await tester.pumpWidget(_host(LockedCardTile(stub: item as LockedCardStub)));
     await tester.pump();
     expect(find.text('Secret Name'), findsNothing);
     expect(find.textContaining('Secret', skipOffstage: false), findsNothing);
-    expect(find.byType(Image), findsNothing,
-        reason: 'no asset present → placeholder, never a network image');
     expect(find.byType(CardFace), findsNothing);
   });
 
-  testWidgets('(c) Pocket expansion resolves the pocket back key',
+  testWidgets('(c) every locked expansion uses the same official back',
       (tester) async {
-    CardBackResolver.instance.init(const [
-      ExpansionModel(
-          id: 'A1', name: 'Genetic Apex', series: 'Pokémon TCG Pocket'),
-      ExpansionModel(id: 'sv1', name: 'Scarlet & Violet', series: 'Scarlet & Violet'),
-    ]);
-    const stub = LockedCardStub(id: 'A1-001', expansionId: 'A1', localId: '001');
-    await tester.pumpWidget(_host(const LockedCardTile(stub: stub)));
-    await tester.pump();
-    final face = tester.widget<CardBackFace>(find.byType(CardBackFace));
-    expect(face.backKey, 'pocket');
+    for (final exp in ['A1', 'sv1', 'miscp']) {
+      await tester.pumpWidget(_host(LockedCardTile(
+        stub: LockedCardStub(id: 'x-1', expansionId: exp, localId: '001'),
+      )));
+      await tester.pump();
+      expect(find.byType(CardBack), findsOneWidget, reason: exp);
+    }
   });
 
-  testWidgets('(d) Ancient Mew override resolves the ancient_mew key',
-      (tester) async {
-    CardBackResolver.instance.init(const [
-      ExpansionModel(id: 'miscp', name: 'Miscellaneous Promos', series: 'Miscellaneous'),
-    ]);
-    const stub =
-        LockedCardStub(id: 'miscp-001', expansionId: 'miscp', localId: '001');
-    await tester.pumpWidget(_host(const LockedCardTile(stub: stub)));
-    await tester.pump();
-    final face = tester.widget<CardBackFace>(find.byType(CardBackFace));
-    expect(face.backKey, 'ancient_mew');
-  });
-
-  testWidgets('(e) owned card shows the full normal tile, not the back',
+  testWidgets('(e) owned card shows CardFace; back only while loading',
       (tester) async {
     final card = _card('sv1-042', 'sv1');
     OwnershipService.instance.debugSetOwned(card.id, true);
-    final item = toDisplayItem(card, CardAccessContext.browse);
-    expect(item, isA<CardModel>());
-    expect(canReveal(card.id, CardAccessContext.browse), isTrue);
-
-    // The Browse-equivalent branch: owned → CardFace, never a back.
+    expect(toDisplayItem(card, CardAccessContext.browse), isA<CardModel>());
     await tester.pumpWidget(_host(
       CardFace(card: card, variant: CardVariant.normal),
     ));
     await tester.pump();
-    expect(find.byType(CardBackFace), findsNothing);
+    // Allowed: the official back shows while the real image loads or
+    // errors (HTTP is stubbed to 400 in tests). The tile is a
+    // CardFace, never a LockedCardTile.
+    expect(find.byType(CardFace), findsOneWidget);
     expect(find.byType(LockedCardTile), findsNothing);
+    expect(find.byType(LockedBadge), findsNothing);
   });
 
-  testWidgets(
-      '(f) onAdded switches the tile from back to full card, no restart',
+  testWidgets('(f) onAdded switches tile from back to full card',
       (tester) async {
     final card = _card('sv1-099', 'sv1');
     OwnershipService.instance.debugSetOwned(card.id, false);
@@ -152,31 +107,22 @@ void main() {
       ),
     ));
     await tester.pump();
-    expect(find.byType(CardBackFace), findsOneWidget);
-    expect(find.text('FULL-CARD'), findsNothing);
+    expect(find.byType(CardBack), findsOneWidget);
 
     OwnershipService.instance.debugSetOwned(card.id, true);
     await tester.pump();
-    expect(find.byType(CardBackFace), findsNothing);
+    expect(find.byType(CardBack), findsNothing);
     expect(find.text('FULL-CARD'), findsOneWidget);
   });
 
-  testWidgets('locked sheet keeps its text/buttons and shows the back',
+  testWidgets('locked sheet keeps text/buttons and shows the back',
       (tester) async {
-    CardBackResolver.instance.init(const [
-      ExpansionModel(
-          id: 'A1', name: 'Genetic Apex', series: 'Pokémon TCG Pocket'),
-    ]);
     await tester.pumpWidget(CupertinoApp(
       home: CupertinoPageScaffold(
         child: Builder(
           builder: (context) => CupertinoButton(
             child: const Text('open'),
-            onPressed: () => showLockedCardSheet(
-              context,
-              stub: const LockedCardStub(
-                  id: 'A1-001', expansionId: 'A1', localId: '001'),
-            ),
+            onPressed: () => showLockedCardSheet(context),
           ),
         ),
       ),
@@ -188,55 +134,28 @@ void main() {
     expect(find.text('Add a card'), findsOneWidget);
     expect(find.text('Scan a card'), findsOneWidget);
     expect(find.text('Cancel'), findsOneWidget);
-    expect(find.byType(CardBackFace), findsOneWidget);
-    expect(tester.widget<CardBackFace>(find.byType(CardBackFace)).backKey,
-        'pocket');
+    expect(find.byType(CardBack), findsOneWidget);
   });
 
-  testWidgets('perf sanity: 200 locked tiles share one probe per key',
+  testWidgets('CardFace with no image shows CardBack while loading/error',
       (tester) async {
-    // Fresh availability cache so resolveCardBacks actually probes.
-    debugResetCardBackCache();
-    expect(loadCount, 0);
-
-    CardBackResolver.instance.init(const [
-      ExpansionModel(
-          id: 'A1', name: 'Genetic Apex', series: 'Pokémon TCG Pocket'),
-      ExpansionModel(
-          id: 'sv1', name: 'Scarlet & Violet', series: 'Scarlet & Violet'),
-    ]);
-
-    // Probe once at startup (as main() does), then build 200 tiles.
-    await resolveCardBacks(const ['international', 'pocket']);
-    final probesAfterStartup = loadCount;
-    expect(probesAfterStartup, 2,
-        reason: 'one manifest probe per used key');
-
-    await tester.pumpWidget(CupertinoApp(
-      home: CupertinoPageScaffold(
-        child: GridView.builder(
-          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: 3,
-            childAspectRatio: 0.68,
-            crossAxisSpacing: 10,
-            mainAxisSpacing: 12,
-          ),
-          itemCount: 200,
-          itemBuilder: (_, i) => LockedCardTile(
-            stub: LockedCardStub(
-              id: 'c-$i',
-              expansionId: i.isEven ? 'A1' : 'sv1',
-              localId: '$i',
-            ),
-          ),
-        ),
-      ),
+    final card = CardModel(
+      id: 'exu-a',
+      cleanName: 'a',
+      displayName: 'A',
+      setCode: 'EXU',
+      setName: 'Unown',
+      number: 'A',
+      normalizedNumber: 'a',
+      rarity: 'Common',
+      artist: 'X',
+      imagePath: '',
+      expansionId: 'exu',
+    );
+    await tester.pumpWidget(_host(
+      CardFace(card: card, variant: CardVariant.normal),
     ));
-    await tester.pumpAndSettle();
-    expect(tester.takeException(), isNull);
-    // Building 200 tiles must not re-probe the bundle per tile.
-    expect(loadCount, probesAfterStartup);
-    expect(debugCardBackProviderCount, lessThanOrEqualTo(2),
-        reason: 'one shared provider per key, not per tile');
+    await tester.pump();
+    expect(find.byType(CardBack), findsOneWidget);
   });
 }

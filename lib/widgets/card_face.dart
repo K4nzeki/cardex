@@ -5,15 +5,14 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import '../core/app_theme.dart';
 import '../models/card_model.dart';
 import '../services/offline_image_store.dart';
+import 'card_back.dart';
 import 'foil_overlay.dart';
-import 'minimal_card_graphic.dart';
 
 /// Card artwork image, local-first: offline pack file → network URL →
-/// designed fallback (set code + number monogram).
+/// official card back while loading, on error, or when there is no image.
 ///
-/// Pictures are not bundled as files (plan.md §4): when no offline
-/// file exists the tile shows the network photo with a skeleton
-/// placeholder while loading. The grid never shows broken-image chrome.
+/// Pictures are not bundled as files (plan.md §4): the grid never shows
+/// broken-image chrome. Owned cards with a real image keep showing it.
 class CardFace extends StatelessWidget {
   final CardModel card;
   final CardVariant variant;
@@ -105,19 +104,7 @@ class CardFace extends StatelessWidget {
   }
 
   Widget _placeholder() {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final w = constraints.maxWidth > 0 ? constraints.maxWidth : 140.0;
-        final h = constraints.maxHeight > 0 ? constraints.maxHeight : 196.0;
-        return MinimalTradingCard(
-          card: card,
-          variant: variant,
-          cardWidth: w,
-          cardHeight: h,
-          showOrbits: false,
-        );
-      },
-    );
+    return const CardBack();
   }
 }
 

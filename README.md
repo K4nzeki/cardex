@@ -154,48 +154,25 @@ free space about twice the pack size while importing.
 
 ## Card backs
 
-A locked Browse tile shows the **back** of the card instead of a
-plain lock icon. Which back depends on the card's set (and, for a
-few cards, on the single card). The mapping is data-driven and
-lives in one place — `lib/core/card_back_rules.dart`, resolved
-synchronously by `lib/core/card_back_resolver.dart` at startup from
-the expansions list (never per tile, never from the network):
+A locked Browse tile shows the **official Pokémon TCG card back**
+(`assets/images/card_back.png`, supplied by the owner) with a small
+lock badge in the bottom-right corner and, when enabled, the
+collector number. The same back is shown while a real card image is
+loading, and when the image fails to load or the card has no image
+(e.g. promo oddities) — never a broken-image icon. Owned cards with
+a real image keep showing it.
 
-| Back key | When it is used |
-|---|---|
-| `international` (default) | every card no other rule matches |
-| `pocket` | TCG Pocket sets (`series = 'Pokémon TCG Pocket'`) |
-| `ancient_mew` | the single Ancient Mew card (`miscp-001`) |
-| `worlds_deck` | World Championship deck sets (none in the current catalog) |
-| `trainer_deck` | Trainer Deck A/B sets (none in the current catalog) |
-| `japanese` | Japan-exclusive sets (none — the catalog is English-only) |
+Implementation: `lib/widgets/card_back.dart` (`CardBack`, 63:88,
+cover fit, ~6% corner radius, optional `locked` badge), used by
+`LockedCardTile`, the locked sheet header, and `CardFace`'s
+loading/error fallback. The back is precached in
+`didChangeDependencies` so it never flashes on first load. Changing
+the picture only requires replacing `assets/images/card_back.png`
+and rebuilding; the app never downloads backs.
 
-**Supplying the photos.** Back photos are bundled assets, supplied
-by the project owner — the app never downloads them. Drop WebP
-files into `assets/card_backs/` with these exact names:
-
-```
-international.webp   japanese.webp   pocket.webp
-trainer_deck.webp    ancient_mew.webp  worlds_deck.webp
-```
-
-Guidance: about **245×342 px**, portrait (63:88), WebP, **under
-60 KB each**. Until a file exists, the app draws a simple vector
-placeholder in that key's colour (navy for `international`) so
-locked tiles still look like card backs. A back photo carries no
-card-specific data, and locked tiles must never show a card's name,
-artwork, rarity, HP, types, price or illustrator.
-
-**Changing the mapping.** Edit `lib/core/card_back_rules.dart`
-(card-id overrides, expansion-id rules, then ordered series/name
-pattern rules; first match wins). To see what the catalog actually
-contains, run `python3 tools/list_expansions.py` (read-only; writes
-`tools/out/expansions.txt`).
-
-**Honest note.** Because some cards have their own unique back, a
-locked tile for such a card reveals which kind of card it is (e.g.
-the `ancient_mew` back identifies that one card). That is
-unavoidable when showing real backs.
+**Honest note.** Because some cards have their own unique back in
+reality, showing the one official back for every locked card means
+a locked tile no longer identifies which kind of card it is.
 
 ## Run
 

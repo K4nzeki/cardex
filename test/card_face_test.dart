@@ -101,7 +101,16 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
 
-    final image = tester.widget<Image>(find.byType(Image));
+    // While the network image loads, CardBack is also onstage as the
+    // loading placeholder; pick the network-backed Image specifically.
+    final image = tester.widget<Image>(
+      find.byWidgetPredicate(
+        (w) =>
+            w is Image &&
+            w.image is ResizeImage &&
+            (w.image as ResizeImage).imageProvider is NetworkImage,
+      ),
+    );
     final provider = image.image;
     expect(provider, isA<ResizeImage>());
     expect((provider as ResizeImage).imageProvider, isA<NetworkImage>());
