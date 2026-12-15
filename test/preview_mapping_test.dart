@@ -107,5 +107,38 @@ void main() {
       );
       expect(back, isNull);
     });
+
+    // Android portrait: sensor frames are landscape (320x240) but
+    // the sensor is rotated 90/270, so the preview shows them
+    // portrait. The overlay must rotate the normalized point
+    // instead of treating the frame as square/portrait — the old
+    // square assumption put the crop in the wrong place entirely.
+    test('sensorOrientation 90/270 round-trips and swaps axes', () {
+      for (final orient in [90, 270]) {
+        final fwd = PreviewMapping.previewPointFit(
+          normX: 0.25,
+          normY: 0.75,
+          analysisW: 640,
+          analysisH: 480,
+          boxW: 390,
+          boxH: 844,
+          cover: true,
+          sensorOrientation: orient,
+        );
+        final back = PreviewMapping.analysisPointFromPreview(
+          previewX: fwd.x,
+          previewY: fwd.y,
+          analysisW: 640,
+          analysisH: 480,
+          boxW: 390,
+          boxH: 844,
+          cover: true,
+          sensorOrientation: orient,
+        );
+        expect(back, isNotNull);
+        expect(back!.x, closeTo(0.25, 1e-9), reason: 'orient $orient x');
+        expect(back.y, closeTo(0.75, 1e-9), reason: 'orient $orient y');
+      }
+    });
   });
 }

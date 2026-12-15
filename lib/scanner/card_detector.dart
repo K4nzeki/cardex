@@ -16,12 +16,17 @@ class DetectionDiagnostics {
   final double bestAreaFrac;
   final int bestApproxVerts;
   final String reason;
-  const DetectionDiagnostics(this.bestAreaFrac, this.bestApproxVerts, this.reason);
+  const DetectionDiagnostics(
+    this.bestAreaFrac,
+    this.bestApproxVerts,
+    this.reason,
+  );
 
   @override
   String toString() =>
       'areaFrac=${bestAreaFrac.toStringAsFixed(2)} verts=$bestApproxVerts $reason';
 }
+
 class DetectionResult {
   final List<NormPoint> quad; // TL, TR, BR, BL normalized 0..1
   final bool gateSharpness;
@@ -68,16 +73,16 @@ class DetectionResult {
       gateShape;
 
   CardObservation toObservation(FingerprintShim? fp) => CardObservation(
-        quad: quad,
-        passesGates: passesGates,
-        gateSharpness: gateSharpness,
-        gateExposure: gateExposure,
-        gateGlare: gateGlare,
-        gateSize: gateSize,
-        gateInFrame: gateInFrame,
-        gateShape: gateShape,
-        previewFingerprint: fp?.fingerprint,
-      );
+    quad: quad,
+    passesGates: passesGates,
+    gateSharpness: gateSharpness,
+    gateExposure: gateExposure,
+    gateGlare: gateGlare,
+    gateSize: gateSize,
+    gateInFrame: gateInFrame,
+    gateShape: gateShape,
+    previewFingerprint: fp?.fingerprint,
+  );
 }
 
 /// Indirection so detector does not import fingerprint at top level
@@ -119,8 +124,10 @@ abstract final class CardDetector {
     if (width > ScannerConfig.kLiveAnalysisWidth) {
       final targetW = ScannerConfig.kLiveAnalysisWidth;
       final targetH = (height * targetW / width).round().clamp(1, 1 << 20);
-      final resized = cv.resize(src, (targetW, targetH),
-          interpolation: cv.INTER_AREA);
+      final resized = cv.resize(src, (
+        targetW,
+        targetH,
+      ), interpolation: cv.INTER_AREA);
       src.dispose();
       src = resized;
       wEff = targetW;
@@ -130,11 +137,18 @@ abstract final class CardDetector {
       var quad = _findQuad(src, wEff, hEff);
       quad ??= _findQuadAdaptive(src, wEff, hEff);
       if (quad == null) {
-        lastDiagnostics ??=
-            const DetectionDiagnostics(0, 0, 'no contours >= min area');
+        lastDiagnostics ??= const DetectionDiagnostics(
+          0,
+          0,
+          'no contours >= min area',
+        );
         return null;
       }
-      lastDiagnostics = DetectionDiagnostics(quadAreaFrac(quad, wEff, hEff), 4, 'ok');
+      lastDiagnostics = DetectionDiagnostics(
+        quadAreaFrac(quad, wEff, hEff),
+        4,
+        'ok',
+      );
 
       final areaFrac = quadAreaFrac(quad, wEff, hEff);
       final (mmX, mmY) = minEdgeMargins(quad, wEff, hEff);
@@ -156,15 +170,14 @@ abstract final class CardDetector {
       }
 
       return DetectionResult(
-        quad: [
-          for (final p in quad)
-            NormPoint(p.x / wEff, p.y / hEff),
-        ],
+        quad: [for (final p in quad) NormPoint(p.x / wEff, p.y / hEff)],
         gateSharpness: sharpness >= ScannerConfig.kMinSharpness,
-        gateExposure: meanLuma >= ScannerConfig.kMinExposureMean &&
+        gateExposure:
+            meanLuma >= ScannerConfig.kMinExposureMean &&
             meanLuma <= ScannerConfig.kMaxExposureMean,
         gateGlare: glareFrac <= ScannerConfig.kMaxGlareFrac,
-        gateSize: areaFrac >= ScannerConfig.kMinCardAreaFrac &&
+        gateSize:
+            areaFrac >= ScannerConfig.kMinCardAreaFrac &&
             areaFrac <= ScannerConfig.kMaxCardAreaFrac,
         gateInFrame: inFrame,
         gateShape: shapeOk,
@@ -181,16 +194,22 @@ abstract final class CardDetector {
     }
   }
 
-  static cv.Mat _matFromYPlane(
-      Uint8List y, int w, int h, int rowStride) {
+  static cv.Mat _matFromYPlane(Uint8List y, int w, int h, int rowStride) {
     // Copy into a tight Mat (respecting stride ≠ width).
+    if (rowStride == w && y.length >= w * h) {
+      return cv.Mat.fromList(
+        h,
+        w,
+        cv.MatType.CV_8UC1,
+        y.sublist(0, w * h).toList(),
+      );
+    }
     final tight = Uint8List(w * h);
     for (var r = 0; r < h; r++) {
       final srcOff = r * rowStride;
       tight.setRange(r * w, r * w + w, y, srcOff);
     }
-    final data = tight.map((b) => b).toList();
-    return cv.Mat.fromList(h, w, cv.MatType.CV_8UC1, data);
+    return cv.Mat.fromList(h, w, cv.MatType.CV_8UC1, tight.toList());
   }
 
   static List<cv.Point>? _findQuad(cv.Mat src, int w, int h) {
@@ -243,20 +262,25 @@ abstract final class CardDetector {
   }
 
   static List<cv.Point>? _bestQuadFromEdges(cv.Mat edges, int w, int h) {
-    final (contours, hierarchy) =
-        cv.findContours(edges, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE);
+    final (contours, hierarchy) = cv.findContours(
+      edges,
+      cv.RETR_EXTERNAL,
+      cv.CHAIN_APPROX_SIMPLE,
+    );
     try {
       final frameArea = (w * h).toDouble();
       List<cv.Point>? best;
       var bestScore = -1.0;
       var bestAreaFrac = 0.0;
       var bestVerts = 0;
-      var reason = 'no contour with area in [${ScannerConfig.kMinCardAreaFrac}, ${ScannerConfig.kMaxCardAreaFrac}]';
+      var reason =
+          'no contour with area in [${ScannerConfig.kMinCardAreaFrac}, ${ScannerConfig.kMaxCardAreaFrac}]';
       for (var i = 0; i < contours.length; i++) {
         final contour = contours[i];
         final area = cv.contourArea(contour);
         final areaFrac = area / frameArea;
-        if (areaFrac > bestAreaFrac && areaFrac <= ScannerConfig.kMaxCardAreaFrac) {
+        if (areaFrac > bestAreaFrac &&
+            areaFrac <= ScannerConfig.kMaxCardAreaFrac) {
           bestAreaFrac = areaFrac;
         }
         if (area < ScannerConfig.kMinCardAreaFrac * frameArea) {
@@ -297,11 +321,13 @@ abstract final class CardDetector {
           final pts = [for (var j = 0; j < 4; j++) approxPoly[j]];
           final ordered = _orderPoints(pts);
           if (!_anglesOk(ordered)) {
-            reason = 'interior angle outside [${ScannerConfig.kMinInteriorAngleDeg}, ${ScannerConfig.kMaxInteriorAngleDeg}]';
+            reason =
+                'interior angle outside [${ScannerConfig.kMinInteriorAngleDeg}, ${ScannerConfig.kMaxInteriorAngleDeg}]';
             continue;
           }
           if (!_sideRatiosOk(ordered)) {
-            reason = 'side ratio outside [${ScannerConfig.kMinSideRatio}, ${ScannerConfig.kMaxSideRatio}]';
+            reason =
+                'side ratio outside [${ScannerConfig.kMinSideRatio}, ${ScannerConfig.kMaxSideRatio}]';
             continue;
           }
           final rect = _rectangularity(ordered);
@@ -317,8 +343,7 @@ abstract final class CardDetector {
         }
         contour.dispose();
       }
-      lastDiagnostics =
-          DetectionDiagnostics(bestAreaFrac, bestVerts, reason);
+      lastDiagnostics = DetectionDiagnostics(bestAreaFrac, bestVerts, reason);
       return best;
     } finally {
       contours.dispose();
@@ -432,8 +457,7 @@ abstract final class CardDetector {
         my >= ScannerConfig.kEdgeMarginFrac;
   }
 
-  static bool _shapeOk(List<cv.Point> q) =>
-      _anglesOk(q) && _sideRatiosOk(q);
+  static bool _shapeOk(List<cv.Point> q) => _anglesOk(q) && _sideRatiosOk(q);
 
   static double _median(cv.Mat gray) {
     // Sampled median: every 16th pixel is plenty for adaptive Canny
@@ -451,8 +475,7 @@ abstract final class CardDetector {
     return vals[vals.length ~/ 2].toDouble();
   }
 
-  static cv.Mat _warpGray(
-      cv.Mat src, List<cv.Point> quad, int w, int h) {
+  static cv.Mat _warpGray(cv.Mat src, List<cv.Point> quad, int w, int h) {
     final outW = ScannerConfig.kWarpWidth;
     final outH = (outW * 1.397).round();
     final dst = cv.VecPoint.fromList([
@@ -490,8 +513,7 @@ abstract final class CardDetector {
     meanScalar.dispose();
 
     // Glare: fraction of pixels >= 250 via native threshold + count.
-    final (_, glareMask) =
-        cv.threshold(gray252, 249, 255, cv.THRESH_BINARY);
+    final (_, glareMask) = cv.threshold(gray252, 249, 255, cv.THRESH_BINARY);
     final glareCount = cv.countNonZero(glareMask);
     glareMask.dispose();
     final total = gray252.rows * gray252.cols;

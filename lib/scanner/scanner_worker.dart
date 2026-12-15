@@ -171,10 +171,14 @@ class ScannerWorker {
       return {
         'found': false,
         'diag': CardDetector.lastDiagnostics?.toString() ?? 'n/a',
+        'w': w,
+        'h': h,
       };
     }
     return {
       'found': true,
+      'w': w,
+      'h': h,
       'quad': [
         for (final p in r.quad) [p.x, p.y],
       ],

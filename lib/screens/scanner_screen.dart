@@ -39,6 +39,7 @@ class ScannerScreen extends StatefulWidget {
 class _ScannerScreenState extends State<ScannerScreen>
     with WidgetsBindingObserver {
   CameraController? _controller;
+  CameraDescription? _controllerDescription;
   bool _initializing = true;
   String? _initError;
   final ScanController _scan = ScanController();
@@ -46,10 +47,14 @@ class _ScannerScreenState extends State<ScannerScreen>
   FingerprintIndex? _index;
   TextRecognizer? _textRecognizer;
 
-  CardObservation? _lastObs;
+  List<NormPoint>? _smoothedQuad;
+  int _analysisW = 0;
+  int _analysisH = 0;
+
   DetectionResult? _lastDetection;
   int _frameCounter = 0;
   int _detectLogCounter = 0;
+  int _missCounter = 0;
   bool _torchOn = false;
   bool _showDebug = false;
   bool _capturing = false;
@@ -98,15 +103,15 @@ class _ScannerScreenState extends State<ScannerScreen>
         (c) => c.lensDirection == CameraLensDirection.back,
         orElse: () => cameras.first,
       );
+      _controllerDescription = back;
       final controller = CameraController(
         back,
-        ResolutionPreset.high,
+        ResolutionPreset.medium,
         imageFormatGroup: ImageFormatGroup.yuv420,
         fps: 30,
       );
       await controller.initialize();
-      _textRecognizer =
-          TextRecognizer(script: TextRecognitionScript.latin);
+      _textRecognizer = TextRecognizer(script: TextRecognitionScript.latin);
       // Load fingerprint index off the UI thread where possible.
       unawaited(_loadIndex());
       // Spawn the detection worker BEFORE starting the stream, so
@@ -124,7 +129,7 @@ class _ScannerScreenState extends State<ScannerScreen>
       setState(() {
         _initError = e.code == 'CameraAccessDenied'
             ? 'Camera permission denied. Enable it in system '
-                'settings to scan cards.'
+                  'settings to scan cards.'
             : 'Camera error: ${e.description ?? e.code}';
         _initializing = false;
       });
@@ -173,68 +178,36 @@ class _ScannerScreenState extends State<ScannerScreen>
       // stuck. The worker picks up the next submitted frame.
       return;
     }
-    // Subsample to ~320px wide before transferring: ~12x smaller
-    // payload than the full Y plane and far cheaper detection.
-    final (small, sw2, sh2) = _downsampleYPlane(
-      y,
-      width,
-      height,
-      stride,
-      ScannerConfig.kLiveAnalysisWidth,
-    );
-    final transferable = TransferableTypedData.fromList([small]);
+    // Ship the full Y plane (tight, stride-packed). Dart box-average
+    // downsampling here costs milliseconds of UI-isolate looping per
+    // frame in debug and stalls the preview; CardDetector already
+    // downscales to kLiveAnalysisWidth with cv.resize (native,
+    // INTER_AREA) inside the worker isolate.
+    final tight = _tightenYPlane(y, width, height, stride);
+    final transferable = TransferableTypedData.fromList([tight]);
     worker.submitFrame(
       yPlane: transferable,
-      width: sw2,
-      height: sh2,
-      rowStride: sw2,
+      width: width,
+      height: height,
+      rowStride: width,
       onResult: _onWorkerResult,
     );
   }
 
-  /// Stride-aware nearest-neighbor subsample of the Y plane to
-  /// [targetWidth]. Returns tight bytes + new dimensions.
-  static (Uint8List, int, int) _downsampleYPlane(
+  /// Stride-aware tight copy of the Y plane (row-packing only);
+  /// no resampling \u2014 detection downscales natively (see above).
+  static Uint8List _tightenYPlane(
     Uint8List src,
     int width,
     int height,
     int stride,
-    int targetWidth,
   ) {
-    if (width <= targetWidth) {
-      if (stride == width) return (src, width, height);
-      final tight = Uint8List(width * height);
-      for (var r = 0; r < height; r++) {
-        tight.setRange(r * width, (r + 1) * width, src, r * stride);
-      }
-      return (tight, width, height);
+    if (stride == width) return src;
+    final tight = Uint8List(width * height);
+    for (var r = 0; r < height; r++) {
+      tight.setRange(r * width, (r + 1) * width, src, r * stride);
     }
-    final targetH = (height * targetWidth / width).round().clamp(1, 1 << 20);
-    final out = Uint8List(targetWidth * targetH);
-    // Area-averaged (box) downsample: nearest-neighbor aliasing made
-    // Canny edges flicker frame-to-frame on real sensor frames.
-    final boxW = width / targetWidth;
-    final boxH = height / targetH;
-    for (var y = 0; y < targetH; y++) {
-      final sy0 = (y * boxH).floor();
-      final sy1 = ((y + 1) * boxH).ceil().clamp(sy0 + 1, height);
-      final dstRow = y * targetWidth;
-      for (var x = 0; x < targetWidth; x++) {
-        final sx0 = (x * boxW).floor();
-        final sx1 = ((x + 1) * boxW).ceil().clamp(sx0 + 1, width);
-        var sum = 0;
-        var n = 0;
-        for (var sy = sy0; sy < sy1; sy++) {
-          final rowOff = sy * stride;
-          for (var sx = sx0; sx < sx1; sx++) {
-            sum += src[rowOff + sx];
-            n++;
-          }
-        }
-        out[dstRow + x] = n == 0 ? 0 : (sum / n).round();
-      }
-    }
-    return (out, targetWidth, targetH);
+    return tight;
   }
 
   String? _lastDiag;
@@ -243,9 +216,20 @@ class _ScannerScreenState extends State<ScannerScreen>
     if (!mounted) return;
     if (msg['found'] != true) {
       _lastDiag = msg['diag'] as String?;
+      _missCounter++;
+      // Keep the smoothed overlay visible through brief detector
+      // misses (card still in view, quad flickers); only clear it
+      // after a sustained no-card run so the crop "sticks" to
+      // the card instead of jumping between raw detections.
+      if (_missCounter >= ScannerConfig.kAbsentFramesToRearm) {
+        _smoothedQuad = null;
+      }
       _applyDetection(null);
       return;
     }
+    _analysisW = (msg['w'] as num).toInt();
+    _analysisH = (msg['h'] as num).toInt();
+    _missCounter = 0;
     final quadRaw = (msg['quad'] as List).cast<List<dynamic>>();
     final quad = [
       for (final p in quadRaw)
@@ -268,6 +252,22 @@ class _ScannerScreenState extends State<ScannerScreen>
       minMarginY: (msg['minMarginY'] as num?)?.toDouble() ?? 1.0,
     );
     _applyDetection(det);
+  }
+
+  /// Moving average against the previous smoothed quad so the
+  /// overlay glides with the card instead of jittering per frame.
+  void _smoothQuad(DetectionResult det) {
+    final quad = det.quad;
+    if (quad.length != 4) return;
+    final prev = _smoothedQuad;
+    if (prev == null || prev.length != 4) {
+      _smoothedQuad = List.of(quad);
+      return;
+    }
+    _smoothedQuad = [
+      for (var i = 0; i < 4; i++)
+        NormPoint((prev[i].x + quad[i].x) / 2, (prev[i].y + quad[i].y) / 2),
+    ];
   }
 
   void _applyDetection(DetectionResult? det) {
@@ -296,31 +296,37 @@ class _ScannerScreenState extends State<ScannerScreen>
     }
     CardObservation? obs;
     if (det != null) {
-      obs = det.toObservation(null);
-      _lastObs = obs;
+      _smoothQuad(det);
+      // Carry the smoothed quad in the observation so the painter
+      // draws a stable, card-tracking overlay.
+      obs = CardObservation(
+        quad: List.of(_smoothedQuad ?? det.quad),
+        passesGates: det.passesGates,
+        gateSharpness: det.gateSharpness,
+        gateExposure: det.gateExposure,
+        gateGlare: det.gateGlare,
+        gateSize: det.gateSize,
+        gateInFrame: det.gateInFrame,
+        gateShape: det.gateShape,
+        previewFingerprint: null,
+      );
     }
-    final prevState = _scan.state;
-    final prevProgress = _scan.progress;
     final cmd = _scan.onEvent(FrameAnalyzed(obs));
     final newHint = _scan.showSteadyHint
         ? 'Hold the card steady'
         : (det == null
-            ? 'Point the camera at a card'
-            : det.passesGates
-                ? 'Keep holding…'
-                : (det.toObservation(null).firstFailingGate() ??
+              ? 'Point the camera at a card'
+              : det.passesGates
+              ? 'Keep holding…'
+              : (det.toObservation(null).firstFailingGate() ??
                     'Align the card in the frame'));
-    // Rebuild only when something visible changed (hint text, state,
-    // or locking progress). The quad painter still gets the freshest
-    // observation via _lastObs on those rebuilds; skipping redundant
-    // full-stack rebuilds keeps the preview fluid.
-    if (newHint != _hint ||
-        _scan.state != prevState ||
-        _scan.progress != prevProgress) {
-      setState(() => _hint = newHint);
-    } else {
-      _hint = newHint;
-    }
+    // The quad painter needs a frame on EVERY detection — the card
+    // moves continuously. The previous "rebuild only on hint/state/
+    // progress change" rule froze the overlay at the first quad
+    // forever (the "crop doesn't follow the card" bug). setState
+    // here is cheap: it repaints the preview texture + painter,
+    // not the whole screen tree.
+    setState(() => _hint = newHint);
     if (cmd == ScanCommand.capture) {
       print('[CardexScan] CAPTURE triggered (state=${_scan.state.name})');
       _captureStill(det);
@@ -344,13 +350,16 @@ class _ScannerScreenState extends State<ScannerScreen>
       _scan.onEvent(const CaptureDone());
       if (!mounted) return;
       setState(() => _flashGreen = true);
-      unawaited(Future<void>.delayed(const Duration(milliseconds: 350), () {
-        if (mounted) setState(() => _flashGreen = false);
-      }));
+      unawaited(
+        Future<void>.delayed(const Duration(milliseconds: 350), () {
+          if (mounted) setState(() => _flashGreen = false);
+        }),
+      );
 
       final result = await _recognizeStill(file.path);
       print(
-          '[CardexScan] still result: ${result == null ? "null (re-detect failed)" : "${result.confidence.name} best=${result.best?.id} alts=${result.alternatives.length} parsed=${result.parsed}"} in ${swAll.elapsedMilliseconds}ms');
+        '[CardexScan] still result: ${result == null ? "null (re-detect failed)" : "${result.confidence.name} best=${result.best?.id} alts=${result.alternatives.length} parsed=${result.parsed}"} in ${swAll.elapsedMilliseconds}ms',
+      );
       swAll.stop();
       if (!mounted) return;
 
@@ -362,8 +371,9 @@ class _ScannerScreenState extends State<ScannerScreen>
         return;
       }
 
-      _scan.onEvent(RecognitionDone(lowConfidence:
-          result.confidence == ScanConfidence.low));
+      _scan.onEvent(
+        RecognitionDone(lowConfidence: result.confidence == ScanConfidence.low),
+      );
       await _showResultSheet(result);
       // Sheet closed -> WaitingForNewCard until the card changes.
       _scan.onEvent(const ResultDismissed());
@@ -393,10 +403,15 @@ class _ScannerScreenState extends State<ScannerScreen>
     final gray = cv.cvtColor(still, cv.COLOR_BGR2GRAY);
     final yBytes = CardRectifier.matToUint8List(gray);
     final det = CardDetector.detectCard(
-        yBytes, gray.width, gray.height, gray.width);
+      yBytes,
+      gray.width,
+      gray.height,
+      gray.width,
+    );
     timings['detect'] = sw.elapsedMilliseconds;
     print(
-        '[CardexScan] still re-detect: ${det == null ? "FAILED (no quad on still)" : "found passes=${det.passesGates}"} (${timings['detect']}ms, still=${gray.width}x${gray.height})');
+      '[CardexScan] still re-detect: ${det == null ? "FAILED (no quad on still)" : "found passes=${det.passesGates}"} (${timings['detect']}ms, still=${gray.width}x${gray.height})',
+    );
     if (det == null) {
       gray.dispose();
       still.dispose();
@@ -479,26 +494,32 @@ class _ScannerScreenState extends State<ScannerScreen>
   }
 
   Future<String> _ocrStripInternal(
-      cv.Mat bgr, double topFrac, double heightFrac) async {
+    cv.Mat bgr,
+    double topFrac,
+    double heightFrac,
+  ) async {
     final recognizer = _textRecognizer;
     if (recognizer == null) return '';
     final h = bgr.height;
     final w = bgr.width;
     final y0 = (h * topFrac).floor();
     final y1 = (h * (topFrac + heightFrac)).floor().clamp(y0 + 1, h);
-    final strip = cv.Mat.fromMat(
-        bgr, roi: cv.Rect(0, y0, w, y1 - y0));
-    final up = cv.resize(strip, (w * 2, (y1 - y0) * 2),
-        interpolation: cv.INTER_LINEAR);
+    final strip = cv.Mat.fromMat(bgr, roi: cv.Rect(0, y0, w, y1 - y0));
+    final up = cv.resize(strip, (
+      w * 2,
+      (y1 - y0) * 2,
+    ), interpolation: cv.INTER_LINEAR);
     strip.dispose();
     final tmp = File(
-        '${(await getTemporaryDirectory()).path}/scan_ocr_${DateTime.now().microsecondsSinceEpoch}.png');
+      '${(await getTemporaryDirectory()).path}/scan_ocr_${DateTime.now().microsecondsSinceEpoch}.png',
+    );
     final ok = cv.imwrite(tmp.path, up);
     up.dispose();
     if (!ok) return '';
     try {
-      final recognized =
-          await recognizer.processImage(InputImage.fromFilePath(tmp.path));
+      final recognized = await recognizer.processImage(
+        InputImage.fromFilePath(tmp.path),
+      );
       return recognized.text;
     } finally {
       await tmp.delete().catchError((_) => tmp);
@@ -526,17 +547,23 @@ class _ScannerScreenState extends State<ScannerScreen>
                   ),
                   const SizedBox(height: 8),
                   Text(result.best!.displayName),
-                  Text('${result.best!.setName} · #${result.best!.number}',
-                      style: AppTheme.subhead),
-                  Text(_confidenceLabel(result.confidence),
-                      style: AppTheme.caption),
+                  Text(
+                    '${result.best!.setName} · #${result.best!.number}',
+                    style: AppTheme.subhead,
+                  ),
+                  Text(
+                    _confidenceLabel(result.confidence),
+                    style: AppTheme.caption,
+                  ),
                 ],
               )
             : Text('Not sure — ${result.alternatives.length} possibilities'),
         message: result.best == null
-            ? Text(result.alternatives
-                .map((c) => '${c.displayName} #${c.number}')
-                .join('\n'))
+            ? Text(
+                result.alternatives
+                    .map((c) => '${c.displayName} #${c.number}')
+                    .join('\n'),
+              )
             : null,
         actions: [
           if (result.best != null)
@@ -544,10 +571,11 @@ class _ScannerScreenState extends State<ScannerScreen>
               isDefaultAction: result.confidence != ScanConfidence.low,
               onPressed: () {
                 Navigator.of(sheetContext).pop();
-                Navigator.of(context).push(CupertinoPageRoute<void>(
-                  builder: (_) =>
-                      AddCardScreen(initialCard: result.best),
-                ));
+                Navigator.of(context).push(
+                  CupertinoPageRoute<void>(
+                    builder: (_) => AddCardScreen(initialCard: result.best),
+                  ),
+                );
               },
               child: const Text('Add to collection'),
             ),
@@ -573,10 +601,10 @@ class _ScannerScreenState extends State<ScannerScreen>
   }
 
   String _confidenceLabel(ScanConfidence c) => switch (c) {
-        ScanConfidence.high => 'High confidence',
-        ScanConfidence.medium => 'Check — medium confidence',
-        ScanConfidence.low => 'Low confidence',
-      };
+    ScanConfidence.high => 'High confidence',
+    ScanConfidence.medium => 'Check — medium confidence',
+    ScanConfidence.low => 'Low confidence',
+  };
 
   @override
   Widget build(BuildContext context) {
@@ -609,10 +637,10 @@ class _ScannerScreenState extends State<ScannerScreen>
         child: _initializing
             ? const Center(child: CupertinoActivityIndicator())
             : _initError != null
-                ? _permissionDeniedView()
-                : c == null
-                    ? const Center(child: CupertinoActivityIndicator())
-                    : _previewStack(c),
+            ? _permissionDeniedView()
+            : c == null
+            ? const Center(child: CupertinoActivityIndicator())
+            : _previewStack(c),
       ),
     );
   }
@@ -624,18 +652,26 @@ class _ScannerScreenState extends State<ScannerScreen>
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(CupertinoIcons.camera, size: 56,
-                color: AppTheme.textMuted),
+            const Icon(
+              CupertinoIcons.camera,
+              size: 56,
+              color: AppTheme.textMuted,
+            ),
             const SizedBox(height: 16),
-            Text(_initError ?? 'Camera unavailable',
-                textAlign: TextAlign.center, style: AppTheme.body),
+            Text(
+              _initError ?? 'Camera unavailable',
+              textAlign: TextAlign.center,
+              style: AppTheme.body,
+            ),
             const SizedBox(height: 16),
             CupertinoButton(
               color: AppTheme.brandIndigo,
               borderRadius: BorderRadius.circular(12),
               onPressed: () => Navigator.of(context).pop(),
-              child: const Text('Back',
-                  style: TextStyle(color: Color(0xFFFFFFFF))),
+              child: const Text(
+                'Back',
+                style: TextStyle(color: Color(0xFFFFFFFF)),
+              ),
             ),
           ],
         ),
@@ -648,16 +684,19 @@ class _ScannerScreenState extends State<ScannerScreen>
       fit: StackFit.expand,
       children: [
         CameraPreview(c),
-        if (_lastObs != null)
+        if (_smoothedQuad != null)
           CustomPaint(
             painter: _QuadPainter(
-              quad: _lastObs!.quad,
+              quad: _smoothedQuad!,
               state: _scan.state,
               progress: _scan.progress,
+              analysisW: _analysisW,
+              analysisH: _analysisH,
+              sensorOrientation:
+                  _controllerDescription?.sensorOrientation ?? 270,
             ),
           ),
-        if (_flashGreen)
-          Container(color: const Color(0x6600C853)),
+        if (_flashGreen) Container(color: const Color(0x6600C853)),
         Positioned(
           left: 16,
           right: 16,
@@ -692,8 +731,7 @@ class _ScannerScreenState extends State<ScannerScreen>
                 'area=${(_lastDetection!.areaFrac * 100).toStringAsFixed(0)}%\n'
                 'detect=${_lastDetection!.detectMs}ms\n'
                 'state=${_scan.state.name}',
-                style: const TextStyle(
-                    fontSize: 11, color: Color(0xFFFFFFFF)),
+                style: const TextStyle(fontSize: 11, color: Color(0xFFFFFFFF)),
               ),
             ),
           ),
@@ -717,11 +755,17 @@ class _QuadPainter extends CustomPainter {
   final List<NormPoint> quad;
   final ScanState state;
   final double progress;
+  final int analysisW;
+  final int analysisH;
+  final int sensorOrientation;
 
   const _QuadPainter({
     required this.quad,
     required this.state,
     required this.progress,
+    required this.analysisW,
+    required this.analysisH,
+    required this.sensorOrientation,
   });
 
   @override
@@ -732,11 +776,16 @@ class _QuadPainter extends CustomPainter {
         PreviewMapping.previewPointFit(
           normX: p.x,
           normY: p.y,
-          analysisW: ScannerConfig.kLiveAnalysisWidth,
-          analysisH: ScannerConfig.kLiveAnalysisWidth,
+          analysisW: analysisW > 0
+              ? analysisW
+              : ScannerConfig.kLiveAnalysisWidth,
+          analysisH: analysisH > 0
+              ? analysisH
+              : ScannerConfig.kLiveAnalysisWidth,
           boxW: size.width,
           boxH: size.height,
           cover: true,
+          sensorOrientation: sensorOrientation,
         ),
     ];
     final path = Path()
@@ -749,8 +798,7 @@ class _QuadPainter extends CustomPainter {
       ScanState.locking => const Color(0xFFFFC107),
       ScanState.capturing ||
       ScanState.recognizing ||
-      ScanState.showingResult =>
-        const Color(0xFF00C853),
+      ScanState.showingResult => const Color(0xFF00C853),
       _ => const Color(0xFFFFFFFF),
     };
     canvas.drawPath(
