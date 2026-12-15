@@ -1,0 +1,3 @@
+I think I found the problem why the scanner output is wrong: the scanner is only scanning half of the card (for example, the cyan scan box/frame only covers the right half of the Centiskorch VMAX card while leaving the left half outside the scan area). Please help me fix the scan area/crop region so it captures the entire card cleanly before running recognition/matching.
+
+after this is done, move this file to cardex/prompt/done/

@@ -474,6 +474,11 @@ class _ScannerScreenState extends State<ScannerScreen>
       shrink: ScannerConfig.kRectifyShrink,
     );
     final legacyRectified = CardRectifier.rectify(still, q);
+    final ocrRectified = CardRectifier.rectify(
+      still,
+      q,
+      outWidth: ScannerConfig.kOcrWarpWidth,
+    );
     for (final p in q) {
       p.dispose();
     }
@@ -485,6 +490,7 @@ class _ScannerScreenState extends State<ScannerScreen>
       still.dispose();
       artRectified.dispose();
       legacyRectified.dispose();
+      ocrRectified.dispose();
       return null;
     }
 
@@ -494,7 +500,7 @@ class _ScannerScreenState extends State<ScannerScreen>
       legacyRectifiedBgr: legacyRectified,
       artIndex: _artIndex ?? ArtIndex.empty(),
       cardsByIds: CardCatalogMatcher.instance.cardsByIds,
-      ocr: () => _ocrStrips(artRectified),
+      ocr: () => _ocrStrips(ocrRectified),
       resolveOcr: CardCandidateResolver.resolve,
       timingsMs: timings,
     );
@@ -565,6 +571,7 @@ class _ScannerScreenState extends State<ScannerScreen>
     still.dispose();
     artRectified.dispose();
     legacyRectified.dispose();
+    ocrRectified.dispose();
     return artResult;
   }
 
@@ -845,7 +852,10 @@ class _ScannerScreenState extends State<ScannerScreen>
   Widget _previewStack(CameraController c) {
     return LayoutBuilder(
       builder: (context, constraints) {
-        final size = constraints.biggest;
+        // CameraPreview letterboxes (contain) inside its aspect box;
+        // map the overlay into that same rect so brackets hug the card.
+        final previewRect = _previewDisplayRect(c, constraints.biggest);
+        final size = previewRect.size;
         final mappedQuad = _smoothedQuad == null
             ? null
             : ScannerViewfinderGeometry.mappedQuad(
@@ -856,7 +866,7 @@ class _ScannerScreenState extends State<ScannerScreen>
                 analysisH: _analysisH,
                 size: size,
                 sensorOrientation:
-                    _controllerDescription?.sensorOrientation ?? 270,
+                    _controllerDescription?.sensorOrientation ?? 0,
               );
         final artPolygon = ScannerViewfinderGeometry.artworkPolygon(
           mappedQuad ?? ScannerViewfinderGeometry.defaultGuide(size),
@@ -881,11 +891,14 @@ class _ScannerScreenState extends State<ScannerScreen>
           fit: StackFit.expand,
           children: [
             CameraPreview(c),
-            CustomPaint(
-              painter: ScannerViewfinderPainter(
-                quad: mappedQuad,
-                state: _scan.state,
-                progress: _scan.progress,
+            Positioned.fromRect(
+              rect: previewRect,
+              child: CustomPaint(
+                painter: ScannerViewfinderPainter(
+                  quad: mappedQuad,
+                  state: _scan.state,
+                  progress: _scan.progress,
+                ),
               ),
             ),
             const Positioned(
@@ -991,6 +1004,32 @@ class _ScannerScreenState extends State<ScannerScreen>
           ],
         );
       },
+    );
+  }
+
+  /// Rect where [CameraPreview] actually draws the video (aspect box,
+  /// contain/letterboxed inside [available]). The overlay painter is
+  /// placed in this rect so normalized points align with the image.
+  Rect _previewDisplayRect(CameraController c, Size available) {
+    final aspect = c.value.aspectRatio;
+    final landscape =
+        c.value.previewSize != null &&
+        c.value.previewSize!.width > c.value.previewSize!.height;
+    final displayAspect = landscape ? aspect : 1 / aspect;
+    if (displayAspect <= 0 || !displayAspect.isFinite) {
+      return Offset.zero & available;
+    }
+    final boxAspect = available.width / available.height;
+    final Size rectSize;
+    if (displayAspect > boxAspect) {
+      rectSize = Size(available.width, available.width / displayAspect);
+    } else {
+      rectSize = Size(available.height * displayAspect, available.height);
+    }
+    return Rect.fromCenter(
+      center: Offset(available.width / 2, available.height / 2),
+      width: rectSize.width,
+      height: rectSize.height,
     );
   }
 

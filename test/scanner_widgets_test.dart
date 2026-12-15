@@ -46,6 +46,36 @@ void main() {
     expect(button.onPressed, isNull);
   });
 
+  test('mapped quad uses contain fit without extra rotation', () {
+    // Regression: cover + sensor rotation shifted the box by half a
+    // card ("only right half scanned"). CameraPreview letterboxes,
+    // so corners must land inside the box at their normalized spots.
+    final pts = ScannerViewfinderGeometry.mappedQuad(
+      normalizedQuad: const [
+        Offset(0, 0),
+        Offset(1, 0),
+        Offset(1, 1),
+        Offset(0, 1),
+      ],
+      analysisW: 720,
+      analysisH: 480,
+      size: const Size(360, 640),
+      sensorOrientation: 270,
+    );
+    expect(pts[0].dx, closeTo(0, 0.01));
+    expect(pts[1].dx, closeTo(360, 0.01));
+    expect(pts[2].dy, greaterThan(pts[0].dy));
+    final center = ScannerViewfinderGeometry.mappedQuad(
+      normalizedQuad: const [Offset(0.5, 0.5)],
+      analysisW: 720,
+      analysisH: 480,
+      size: const Size(360, 640),
+      sensorOrientation: 270,
+    ).single;
+    expect(center.dx, closeTo(180, 0.01));
+    expect(center.dy, closeTo(320, 0.01));
+  });
+
   testWidgets('viewfinder painter derives the matcher art bounds', (
     tester,
   ) async {

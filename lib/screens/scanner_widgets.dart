@@ -397,6 +397,13 @@ class ScannerViewfinderGeometry {
   static final ({double x0, double y0, double x1, double y1})
   _standardArtBounds = _measureStandardArtBounds();
 
+  /// Maps normalized analysis points onto the preview.
+  ///
+  /// [CameraPreview] already rotates the texture to portrait and
+  /// letterboxes it (contain) inside its aspect-ratio box, so the
+  /// overlay must use contain math with NO extra sensor rotation.
+  /// Applying cover + a second rotation shifted the box by half a
+  /// card (the "half-scanned" bug).
   static List<Offset> mappedQuad({
     required List<Offset> normalizedQuad,
     required int analysisW,
@@ -404,36 +411,30 @@ class ScannerViewfinderGeometry {
     required Size size,
     required int sensorOrientation,
   }) {
+    final w = analysisW > 0 ? analysisW : ScannerConfig.kLiveAnalysisWidth;
+    final h = analysisH > 0 ? analysisH : ScannerConfig.kLiveAnalysisWidth;
     return [
       for (final point in normalizedQuad)
         Offset(
           PreviewMapping.previewPointFit(
             normX: point.dx,
             normY: point.dy,
-            analysisW: analysisW > 0
-                ? analysisW
-                : ScannerConfig.kLiveAnalysisWidth,
-            analysisH: analysisH > 0
-                ? analysisH
-                : ScannerConfig.kLiveAnalysisWidth,
+            analysisW: w,
+            analysisH: h,
             boxW: size.width,
             boxH: size.height,
-            cover: true,
-            sensorOrientation: sensorOrientation,
+            cover: false,
+            sensorOrientation: 0,
           ).x,
           PreviewMapping.previewPointFit(
             normX: point.dx,
             normY: point.dy,
-            analysisW: analysisW > 0
-                ? analysisW
-                : ScannerConfig.kLiveAnalysisWidth,
-            analysisH: analysisH > 0
-                ? analysisH
-                : ScannerConfig.kLiveAnalysisWidth,
+            analysisW: w,
+            analysisH: h,
             boxW: size.width,
             boxH: size.height,
-            cover: true,
-            sensorOrientation: sensorOrientation,
+            cover: false,
+            sensorOrientation: 0,
           ).y,
         ),
     ];

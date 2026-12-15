@@ -48,8 +48,15 @@ abstract final class ScannerConfig {
   static const double kMaxOppositeSideRatio = 1.30;
 
   /// Long/short side ratio acceptance range (card is 63×88 = 1.397).
-  static const double kMinSideRatio = 1.25;
-  static const double kMaxSideRatio = 1.55;
+  /// Widened to 1.18–1.65 for perspective-shortened full-art/trainer
+  /// layouts and held-at-an-angle shots; the still gate remains final.
+  static const double kMinSideRatio = 1.18;
+  static const double kMaxSideRatio = 1.65;
+
+  /// Minimum contour area fraction for the min-area-rect fallback.
+  /// Used only when no approxPoly quad passes; keeps phone-edge and
+  /// non-convex frames from becoming hard misses.
+  static const double kFallbackMinAreaFrac = 0.04;
 
   /// Fully-in-frame margin: every corner at least this fraction of
   /// the analysis (sensor) frame width/height from every edge.
@@ -94,8 +101,32 @@ abstract final class ScannerConfig {
   /// with 0/126..0/224 wrong accepts, keeping recall maximal.
   static const int kFpMargin = 4;
 
+  /// Maximum whole-card fingerprint distance at which an exact OCR
+  /// match may still be accepted. Measured (JOB 8): correct matches
+  /// reach p99=18/max=19, while wrong top-1 matches overlap at p50=12.
+  /// 32 therefore allows a weak-but-plausible fingerprint while
+  /// rejecting a strong contradiction (e.g. the SV079 screenshot warp
+  /// was distance 47–49 from the true card).
+  static const int kFpExactOcrContradiction = 32;
+
+  /// Partial-OCR fusion: name+number (total may be misread) scores
+  /// this many points; name+set/total and HP each add theirs. A card
+  /// reaching [kOcrBoostThreshold] with a non-contradicting fingerprint
+  /// (distance <= [kFpExactOcrContradiction] or absent) may resolve
+  /// high even when the printed total was misread.
+  static const int kOcrBoostNameNumber = 6;
+  static const int kOcrBoostNameSet = 4;
+  static const int kOcrBoostNumberSet = 4;
+  static const int kOcrBoostHp = 2;
+  static const int kOcrBoostThreshold = 8;
+
   /// Rectified card size for fingerprinting (252×352 ≈ 63×88 at 4px/mm).
   static const int kWarpWidth = 252;
+
+  /// OCR-only rectified width. The calibrated visual matchers stay at
+  /// [kWarpWidth]; this wider warp preserves collector-number/name text
+  /// for ML Kit instead of relying on upscaling a 252 px strip.
+  static const int kOcrWarpWidth = 600;
 
   /// Live preview analysis width (downscaled Y plane). Prompt: ~320px.
   static const int kLiveAnalysisWidth = 320;

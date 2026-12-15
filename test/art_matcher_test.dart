@@ -120,6 +120,102 @@ void main() {
     expect(result.confidence, ScanConfidence.medium);
     expect(result.best, isNull);
   });
+
+  test(
+    'exact OCR can resolve a fingerprinted card rejected by fingerprints',
+    () {
+      final result = ScanCombiner.exactOcrResult(
+        parsed: const ParsedCardText(
+          number: '79',
+          printedTotal: 122,
+          nameGuess: 'galarian linoone',
+        ),
+        ocrCandidates: [
+          _card(
+            'swsh4.5sv-SV079',
+            cleanName: 'galarian linoone',
+            displayName: 'Galarian Linoone',
+            number: 'SV079',
+            normalizedNumber: '79',
+            printedTotal: 122,
+          ),
+        ],
+        fingerprintCards: [_card('other')],
+        fingerprintTop: const [
+          (index: 0, cardId: 'swsh4.5sv-SV079', distance: 32),
+        ],
+        timingsMs: const {},
+      );
+      expect(result?.confidence, ScanConfidence.high);
+      expect(result?.best?.id, 'swsh4.5sv-SV079');
+    },
+  );
+
+  test('exact OCR is rejected when fingerprints strongly contradict it', () {
+    final result = ScanCombiner.exactOcrResult(
+      parsed: const ParsedCardText(
+        number: '79',
+        printedTotal: 122,
+        nameGuess: 'galarian linoone',
+      ),
+      ocrCandidates: [
+        _card(
+          'swsh4.5sv-SV079',
+          cleanName: 'galarian linoone',
+          displayName: 'Galarian Linoone',
+          number: 'SV079',
+          normalizedNumber: '79',
+          printedTotal: 122,
+        ),
+      ],
+      fingerprintCards: const [],
+      fingerprintTop: const [
+        (index: 0, cardId: 'swsh4.5sv-SV079', distance: 47),
+      ],
+    );
+    expect(result, isNull);
+  });
+
+  test('partial OCR resolves a misread printed total', () {
+    // Live case: OCR read 11/22 + SVI + gossifleur; no 11/22 exists, but
+    // name+number still uniquely identify sv01-011-style candidates in
+    // the resolver list. Here the candidate list is pre-filtered, so the
+    // scorer must win on name+number alone (6) + HP (2) = threshold.
+    final card = _card(
+      'sv01-011',
+      cleanName: 'gossifleur',
+      displayName: 'Gossifleur',
+      number: '011',
+      normalizedNumber: '11',
+      printedTotal: 198,
+      hp: 60,
+    );
+    final result = ScanCombiner.partialOcrResult(
+      parsed: const ParsedCardText(
+        number: '11',
+        printedTotal: 22,
+        setCode: 'SVI',
+        nameGuess: 'gossifleur',
+        hp: 60,
+      ),
+      ocrCandidates: [card, _card('other')],
+      fingerprintCards: const [],
+      fingerprintTop: const [(index: 0, cardId: 'sv01-011', distance: 20)],
+    );
+    expect(result?.confidence, ScanConfidence.high);
+    expect(result?.best?.id, 'sv01-011');
+  });
+
+  test('partial OCR stays low when scores tie', () {
+    final a = _card('a', cleanName: 'pikachu', normalizedNumber: '25');
+    final b = _card('b', cleanName: 'pikachu', normalizedNumber: '25');
+    final result = ScanCombiner.partialOcrResult(
+      parsed: const ParsedCardText(nameGuess: 'pikachu', number: '25'),
+      ocrCandidates: [a, b],
+      fingerprintCards: const [],
+    );
+    expect(result, isNull);
+  });
 }
 
 ArtCandidate _candidate(String id, double similarity) => (
@@ -132,16 +228,25 @@ ArtCandidate _candidate(String id, double similarity) => (
   colorDist: 0,
 );
 
-CardModel _card(String id) => CardModel(
+CardModel _card(
+  String id, {
+  String cleanName = 'pokemon',
+  String displayName = 'Pokemon',
+  String number = '25',
+  String normalizedNumber = '25',
+  int printedTotal = 100,
+  int? hp,
+}) => CardModel(
   id: id,
-  cleanName: 'pokemon',
-  displayName: 'Pokemon',
+  cleanName: cleanName,
+  displayName: displayName,
   setCode: 'TST',
   setName: 'Test Set',
-  number: '25',
-  normalizedNumber: '25',
-  printedTotal: 100,
+  number: number,
+  normalizedNumber: normalizedNumber,
+  printedTotal: printedTotal,
   rarity: 'Common',
   artist: '',
   imagePath: '',
+  hp: hp,
 );

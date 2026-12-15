@@ -17,12 +17,16 @@ class ParsedCardText {
   /// Longest letters-only top-strip line, normalized.
   final String? nameGuess;
 
+  /// HP read from the nameplate strip (e.g. "100"), or null.
+  final int? hp;
+
   const ParsedCardText({
     this.number,
     this.printedTotal,
     this.numberText,
     this.setCode,
     this.nameGuess,
+    this.hp,
   });
 
   bool get isEmpty => number == null && setCode == null && nameGuess == null;
@@ -135,7 +139,17 @@ abstract final class CardTextParser {
       numberText: numberText,
       setCode: setCode,
       nameGuess: _extractName(topText),
+      hp: _extractHp(topText),
     );
+  }
+
+  static int? _extractHp(String topText) {
+    final match = RegExp(
+      r'(\d{2,3})\s*HP',
+      caseSensitive: false,
+    ).firstMatch(topText);
+    if (match == null) return null;
+    return int.tryParse(match.group(1)!);
   }
 
   static String? _extractName(String topText) {

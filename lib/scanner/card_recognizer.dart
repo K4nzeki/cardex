@@ -217,6 +217,118 @@ abstract final class ScanCombiner {
   static bool ocrMatchesCandidate(ParsedCardText p, CardModel cand) =>
       _ocrStrong(p, cand);
 
+  /// Returns a high-confidence result when exactly one OCR candidate
+  /// matches number, printed total, and name (when read). This is a
+  /// deterministic catalog lookup, so it may resolve a card even when
+  /// the legacy whole-card fingerprint is weak.
+  static ScanResult? exactOcrResult({
+    required ParsedCardText parsed,
+    required List<CardModel> ocrCandidates,
+    required List<CardModel> fingerprintCards,
+    List<FpCandidate> fingerprintTop = const [],
+    Map<String, int> timingsMs = const {},
+  }) {
+    if (parsed.number == null ||
+        parsed.printedTotal == null ||
+        parsed.nameGuess == null ||
+        parsed.nameGuess!.isEmpty) {
+      return null;
+    }
+    final exact = [
+      for (final card in ocrCandidates)
+        if (ocrOnlyHigh(parsed, card)) card,
+    ];
+    if (exact.length != 1) return null;
+    final best = exact.single;
+    final distance = fingerprintTop
+        .where((candidate) => candidate.cardId == best.id)
+        .map((candidate) => candidate.distance)
+        .firstOrNull;
+    if (distance != null && distance > ScannerConfig.kFpExactOcrContradiction) {
+      return null;
+    }
+    return ScanResult(
+      confidence: ScanConfidence.high,
+      best: best,
+      alternatives: _merge(ocrCandidates, fingerprintCards, const [], 5),
+      parsed: parsed,
+      fingerprintDistance: distance ?? -1,
+      timingsMs: timingsMs,
+    );
+  }
+
+  /// Partial-OCR score for [cand]: name/number/set/HP agreement.
+  /// Tolerates a misread printed total (e.g. `11/198` read as `11/22`)
+  /// when name and number agree, or name and set agree.
+  static int ocrScore(ParsedCardText p, CardModel cand) {
+    var score = 0;
+    final nameHit =
+        p.nameGuess != null &&
+        p.nameGuess!.isNotEmpty &&
+        (cand.cleanName.toLowerCase().contains(p.nameGuess!.toLowerCase()) ||
+            p.nameGuess!.toLowerCase().contains(cand.cleanName.toLowerCase()));
+    final numberHit = p.number != null && p.number == cand.normalizedNumber;
+    final setHit =
+        (p.printedTotal != null &&
+            cand.printedTotal != null &&
+            p.printedTotal == cand.printedTotal) ||
+        (p.setCode != null &&
+            p.setCode!.isNotEmpty &&
+            cand.setCode.toLowerCase() == p.setCode!.toLowerCase());
+    final hpHit = p.hp != null && cand.hp != null && p.hp == cand.hp;
+    if (nameHit && numberHit) score += ScannerConfig.kOcrBoostNameNumber;
+    if (nameHit && setHit) score += ScannerConfig.kOcrBoostNameSet;
+    if (numberHit && setHit) score += ScannerConfig.kOcrBoostNumberSet;
+    if (hpHit) score += ScannerConfig.kOcrBoostHp;
+    return score;
+  }
+
+  /// High-confidence partial-OCR result: unique best scorer at/above
+  /// [ScannerConfig.kOcrBoostThreshold] with no strong fingerprint
+  /// contradiction. Returns null otherwise (caller keeps list/low).
+  static ScanResult? partialOcrResult({
+    required ParsedCardText parsed,
+    required List<CardModel> ocrCandidates,
+    required List<CardModel> fingerprintCards,
+    List<FpCandidate> fingerprintTop = const [],
+    Map<String, int> timingsMs = const {},
+  }) {
+    if (ocrCandidates.isEmpty) return null;
+    CardModel? bestCard;
+    var bestScore = 0;
+    var tied = false;
+    for (final card in ocrCandidates) {
+      final score = ocrScore(parsed, card);
+      if (score > bestScore) {
+        bestScore = score;
+        bestCard = card;
+        tied = false;
+      } else if (score == bestScore && score > 0) {
+        tied = true;
+      }
+    }
+    if (bestCard == null ||
+        tied ||
+        bestScore < ScannerConfig.kOcrBoostThreshold) {
+      return null;
+    }
+    final distance = fingerprintTop
+        .where((c) => c.cardId == bestCard!.id)
+        .map((c) => c.distance)
+        .firstOrNull;
+    if (distance != null && distance > ScannerConfig.kFpExactOcrContradiction) {
+      return null;
+    }
+    return ScanResult(
+      confidence: ScanConfidence.high,
+      best: bestCard,
+      alternatives: _merge(ocrCandidates, fingerprintCards, const [], 5),
+      parsed: parsed,
+      fingerprintDistance: distance ?? -1,
+      timingsMs: timingsMs,
+    );
+  }
+
   static CardModel? _cardFor(
     List<CardModel> ocr,
     List<CardModel> fingerprintCards,
@@ -337,23 +449,25 @@ class CardRecognizer {
       timingsMs: timings,
     );
 
-    // NULL-fingerprint promotion: OCR-only high when the best OCR
-    // candidate is not fingerprinted and OCR agrees completely.
-    if (result.confidence != ScanConfidence.high &&
-        ocrCandidates.isNotEmpty &&
-        ScanCombiner.ocrOnlyHigh(parsed, ocrCandidates.first)) {
-      final bestId = ocrCandidates.first.id;
-      final isFingerprinted =
-          top.any((c) => c.cardId == bestId) || index.ids.contains(bestId);
-      if (!isFingerprinted) {
-        result = ScanResult(
-          confidence: ScanConfidence.high,
-          best: ocrCandidates.first,
-          alternatives: result.alternatives,
+    if (result.confidence != ScanConfidence.high) {
+      final exact = ScanCombiner.exactOcrResult(
+        parsed: parsed,
+        ocrCandidates: ocrCandidates,
+        fingerprintCards: fingerprintCards,
+        fingerprintTop: top,
+        timingsMs: timings,
+      );
+      if (exact != null) {
+        result = exact;
+      } else {
+        final partial = ScanCombiner.partialOcrResult(
           parsed: parsed,
-          fingerprintDistance: -1,
+          ocrCandidates: ocrCandidates,
+          fingerprintCards: fingerprintCards,
+          fingerprintTop: top,
           timingsMs: timings,
         );
+        if (partial != null) result = partial;
       }
     }
     return result;

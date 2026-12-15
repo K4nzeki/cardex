@@ -37,11 +37,31 @@ class ArtDescriptor {
       tileGridSize: (ScannerConfig.kArtClaheTile, ScannerConfig.kArtClaheTile),
     );
     try {
-      return clahe.apply(gray);
+      final normalized = clahe.apply(gray);
+      try {
+        // Inpaint saturated glare so holo/sleeve highlights do not
+        // dominate the pHash/dHash. No-op when nothing is saturated.
+        final mask = _glareMask(cropBgr);
+        try {
+          if (cv.countNonZero(mask) == 0) return normalized;
+          final inpainted = cv.inpaint(normalized, mask, 3, cv.INPAINT_TELEA);
+          normalized.dispose();
+          return inpainted;
+        } finally {
+          mask.dispose();
+        }
+      } catch (_) {
+        return normalized;
+      }
     } finally {
       clahe.dispose();
       gray.dispose();
     }
+  }
+
+  static cv.Mat _glareMask(cv.Mat bgr) {
+    final t = ScannerConfig.kArtGlareThreshold.toDouble();
+    return cv.inRangebyScalar(bgr, cv.Scalar(t, t, t), cv.Scalar.all(255));
   }
 
   static Uint8List _phash(cv.Mat gray) {

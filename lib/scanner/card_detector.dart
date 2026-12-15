@@ -136,6 +136,7 @@ abstract final class CardDetector {
     try {
       var quad = _findQuad(src, wEff, hEff);
       quad ??= _findQuadAdaptive(src, wEff, hEff);
+      quad ??= _findQuadFallback(src, wEff, hEff);
       if (quad == null) {
         lastDiagnostics ??= const DetectionDiagnostics(
           0,
@@ -255,6 +256,73 @@ abstract final class CardDetector {
         return _bestQuadFromEdges(dilated, w, h);
       } finally {
         dilated.dispose();
+      }
+    } finally {
+      blurred.dispose();
+    }
+  }
+
+  /// Fallback when approxPoly rejects every contour (phone edges,
+  /// non-convex glare blobs, held-at-angle cards): take the largest
+  /// plausible contour's min-area rect. Still gated by area + side
+  /// ratio, and the still-photo gate remains the final check.
+  static List<cv.Point>? _findQuadFallback(cv.Mat src, int w, int h) {
+    final blurred = cv.gaussianBlur(src, (5, 5), 0);
+    try {
+      final edges = cv.canny(blurred, 50, 150);
+      try {
+        final (contours, hierarchy) = cv.findContours(
+          edges,
+          cv.RETR_EXTERNAL,
+          cv.CHAIN_APPROX_SIMPLE,
+        );
+        try {
+          final frameArea = (w * h).toDouble();
+          cv.VecPoint? bestContour;
+          var bestArea = 0.0;
+          for (var i = 0; i < contours.length; i++) {
+            final contour = contours[i];
+            final area = cv.contourArea(contour);
+            final frac = area / frameArea;
+            if (frac >= ScannerConfig.kFallbackMinAreaFrac &&
+                frac <= ScannerConfig.kMaxCardAreaFrac &&
+                area > bestArea) {
+              bestArea = area;
+              bestContour = contour;
+            } else {
+              contour.dispose();
+            }
+          }
+          if (bestContour == null) return null;
+          try {
+            final rect = cv.minAreaRect(bestContour);
+            final box = cv.boxPoints(rect);
+            try {
+              final pts = [
+                for (var j = 0; j < 4; j++)
+                  cv.Point(box[j].x.round(), box[j].y.round()),
+              ];
+              final ordered = _orderPoints(pts);
+              if (!_sideRatiosOk(ordered)) return null;
+              lastDiagnostics = DetectionDiagnostics(
+                bestArea / frameArea,
+                4,
+                'fallback minAreaRect',
+              );
+              return ordered;
+            } finally {
+              box.dispose();
+              rect.dispose();
+            }
+          } finally {
+            bestContour.dispose();
+          }
+        } finally {
+          contours.dispose();
+          hierarchy.dispose();
+        }
+      } finally {
+        edges.dispose();
       }
     } finally {
       blurred.dispose();
