@@ -191,30 +191,63 @@ flutter test   # parser/ranking units + FTS5 integration + widget smoke
 Hold a physical card steady in front of the camera (Collection →
 **Scan card**). The app detects the card outline live, waits until
 it is sharp, stable, fully in frame and well lit, then captures a
-full-resolution still automatically, crops it straight
-(perspective-corrected), and recognizes it **entirely offline**:
+full-resolution still automatically. Recognition is **entirely
+offline**:
 
-- **Fingerprints** — pHash + dHash + a 64-bin RGB histogram,
-  computed in Dart exactly as `tools/build_card_catalog.py` does
-  (verified by 20/20 golden vectors), matched against all 22,888
-  fingerprinted catalog cards in memory (~0.5 ms per query).
-- **OCR** — ML Kit reads the collector number / printed total from
-  the bottom strip and the name from the top strip of the rectified
-  still; a resolver turns that into catalog candidates. This is
-  also the only path for the ~1,000 placeholder cards that have no
-  artwork (and therefore no fingerprint).
-- **Confidence** — high requires agreement (fingerprint distance +
-  margin, or OCR + fingerprint cross-check); below threshold the
-  app shows the top-5 and asks, never guessing. Scanning pauses
-  after a result and only re-arms when the card is removed or a
-  *different* card appears.
+1. **Gate and rectify** — rejected quads never reach recognition.
+   The card is perspective-corrected with a small border inset.
+2. **Artwork descriptor** — the illustration window is cropped by
+   layout class, normalised with CLAHE, and described by a 48×48
+   DCT pHash, 9×8 dHash and 4×4 Lab colour layout. The descriptor
+   is matched against `assets/database/card_art.db`.
+3. **Artwork decision** — a clear winner is shown without OCR.
+   If the top candidates are close, OCR is used only to resolve the
+   exact collector number and printed set total. Otherwise the app
+   shows at most five candidates and never pre-selects a wrong card.
+4. **Fallback** — if `card_art.db` is missing or unavailable, the
+   old whole-card fingerprint path remains available. It is guarded
+   by the stricter fallback rules and may show a candidate list, but
+   never a single medium-confidence answer.
+
+Build the optional artwork database from the local reference image
+cache:
+
+```bash
+python3 tools/build_card_art.py \
+  --catalog assets/database/card_catalog.db \
+  --images-dir tools/out/card_images \
+  --output assets/database/card_art.db \
+  --workers 4
+```
+
+The current file contains 22,888 rows (1,031 cards have no usable
+local image), is 2.355 MB, and is bundled automatically when present.
+The app builds and runs without it. Calibration on 500 perturbed
+real-reference cards measured recall@5 = 80.2%; the conservative
+thresholds currently give `wrong_high=0`, but direct-answer recall
+did not reach the 85% target and remains a known limitation.
+The Python artwork step measured p50/p95 = 9.4/11.6 ms; the Dart
+real-reference calibration measured p50/p95 = 54/80 ms on the dev
+machine, not a phone.
+
+Long-press the scanner title to enable debug diagnostics. Each scan
+writes `still.jpg`, `rectified.png`, both art crops, `result.json`,
+and a printed `[CardexScan]` summary under
+`<temporary-directory>/scan_debug/<timestamp>/`. The newest 20
+folders are retained. Replay a saved rectified image with:
+
+```bash
+dart run tools/replay_scan.dart \
+  /tmp/scan_debug/<timestamp>/rectified.png
+```
+
+Release builds do not create diagnostic folders or emit extra
+scanner logging.
 
 Thresholds live in `lib/scanner/scanner_config.dart`, each with the
-measurement that produced it. Tune them on a real phone by
-long-pressing the scanner title (debug overlay shows live gate
-values), then re-run `test/scanner_calibration_test.dart` and
-`test/scanner_recognition_calibration_test.dart` and update the
-comments with the new numbers.
+measurement that produced it. The exact crop/hash specification is
+`tools/art_spec.md`; Python and Dart golden fixtures are checked by
+`test/art_descriptor_test.dart`.
 
 **Known limits:** heavy foil/holo glare can defeat detection (the
 glare gate refuses to capture); sleeved cards in glossy sleeves may

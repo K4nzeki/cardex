@@ -62,7 +62,9 @@ abstract final class CardCandidateResolver {
     if (where.isEmpty) return const [];
 
     final rows = await db.rawQuery(
-      'SELECT c.* FROM cards c WHERE ${where.join(' AND ')} LIMIT ?',
+      'SELECT c.*, e.card_count_official AS set_printed_total '
+      'FROM cards c LEFT JOIN expansions e ON e.id = c.expansion_id '
+      'WHERE ${where.join(' AND ')} LIMIT ?',
       [...args, maxResults * 4],
     );
     var cards = rows.map(CardModel.fromCatalogMap).toList();

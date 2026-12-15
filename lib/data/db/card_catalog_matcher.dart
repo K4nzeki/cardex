@@ -39,16 +39,24 @@ class CardCatalogMatcher {
     // known codes come from `expansions.id`).
     final knownCodes = await _knownSetCodes(db);
     final knownIds = await _knownSetIds(db);
-    final parsed = QueryParser.parse(query.trim(),
-        knownSetCodes: knownCodes, knownSetIds: knownIds);
+    final parsed = QueryParser.parse(
+      query.trim(),
+      knownSetCodes: knownCodes,
+      knownSetIds: knownIds,
+    );
 
     // Empty-query browse (and variant/rarity-only filtering of it) is
     // paged directly in SQL — ordered newest-set-first — so scrolling
     // the grid walks sets from >=3 expansions within the first pages
     // instead of ranking a 2000-card candidate window.
     if (query.trim().isEmpty) {
-      return _browsePage(db,
-          variant: variant, rarity: rarity, offset: safeOffset, limit: safeLimit);
+      return _browsePage(
+        db,
+        variant: variant,
+        rarity: rarity,
+        offset: safeOffset,
+        limit: safeLimit,
+      );
     }
 
     final candidates = await _candidates(db, parsed, query);
@@ -67,10 +75,11 @@ class CardCatalogMatcher {
     final ranked = _rank(results, parsed);
     if (safeOffset >= ranked.length) {
       return CardPage(
-          items: const [],
-          total: ranked.length,
-          offset: safeOffset,
-          hasMore: false);
+        items: const [],
+        total: ranked.length,
+        offset: safeOffset,
+        hasMore: false,
+      );
     }
     final end = (safeOffset + safeLimit).clamp(0, ranked.length);
     return CardPage(
@@ -90,9 +99,13 @@ class CardCatalogMatcher {
     final db = await CardCatalogDatabase.instance.database;
     final safeOffset = offset < 0 ? 0 : offset;
     final safeLimit = limit < 1 ? 1 : limit;
-    final total = Sqflite.firstIntValue(await db.rawQuery(
+    final total =
+        Sqflite.firstIntValue(
+          await db.rawQuery(
             'SELECT COUNT(*) FROM cards WHERE expansion_id = ?',
-            [expansionId])) ??
+            [expansionId],
+          ),
+        ) ??
         0;
     final rows = await db.rawQuery(
       'SELECT * FROM cards WHERE expansion_id = ? ORDER BY local_id_key LIMIT ? OFFSET ?',
@@ -134,11 +147,14 @@ class CardCatalogMatcher {
       where.add('c.rarity LIKE ?');
       args.add('%$rarity%');
     }
-    final whereSql =
-        where.isEmpty ? '' : 'WHERE ${where.join(' AND ')}';
-    final total = Sqflite.firstIntValue(await db.rawQuery(
+    final whereSql = where.isEmpty ? '' : 'WHERE ${where.join(' AND ')}';
+    final total =
+        Sqflite.firstIntValue(
+          await db.rawQuery(
             'SELECT COUNT(*) FROM cards c LEFT JOIN expansions e ON e.id = c.expansion_id $whereSql',
-            args)) ??
+            args,
+          ),
+        ) ??
         0;
     final rows = await db.rawQuery(
       'SELECT c.* FROM cards c LEFT JOIN expansions e ON e.id = c.expansion_id $whereSql '
@@ -156,15 +172,39 @@ class CardCatalogMatcher {
 
   Future<CardModel?> cardById(String id) async {
     final db = await CardCatalogDatabase.instance.database;
-    final rows =
-        await db.query('cards', where: 'id = ?', whereArgs: [id], limit: 1);
+    final rows = await db.rawQuery(
+      'SELECT c.*, e.card_count_official AS set_printed_total '
+      'FROM cards c LEFT JOIN expansions e ON e.id = c.expansion_id '
+      'WHERE c.id = ? LIMIT 1',
+      [id],
+    );
     return rows.isEmpty ? null : CardModel.fromCatalogMap(rows.first);
+  }
+
+  Future<List<CardModel>> cardsByIds(Iterable<String> ids) async {
+    final unique = ids.toSet().toList();
+    if (unique.isEmpty) return const [];
+    final placeholders = List.filled(unique.length, '?').join(',');
+    final db = await CardCatalogDatabase.instance.database;
+    final rows = await db.rawQuery(
+      'SELECT c.*, e.card_count_official AS set_printed_total '
+      'FROM cards c LEFT JOIN expansions e ON e.id = c.expansion_id '
+      'WHERE c.id IN ($placeholders)',
+      unique,
+    );
+    final byId = {
+      for (final row in rows)
+        (row['id'] as String): CardModel.fromCatalogMap(row),
+    };
+    return [
+      for (final id in unique)
+        if (byId[id] != null) byId[id]!,
+    ];
   }
 
   Future<List<ExpansionModel>> expansions() async {
     final db = await CardCatalogDatabase.instance.database;
-    final rows =
-        await db.query('expansions', orderBy: 'release_date DESC');
+    final rows = await db.query('expansions', orderBy: 'release_date DESC');
     return rows.map(ExpansionModel.fromMap).toList();
   }
 
@@ -178,7 +218,8 @@ class CardCatalogMatcher {
     try {
       // Printed abbreviations from TCGdex (MEW, BS, SVI, ...).
       final rows = await db.rawQuery(
-          "SELECT DISTINCT UPPER(set_code) AS code FROM expansions WHERE set_code IS NOT NULL AND set_code != ''");
+        "SELECT DISTINCT UPPER(set_code) AS code FROM expansions WHERE set_code IS NOT NULL AND set_code != ''",
+      );
       final codes = {
         for (final r in rows) (r['code'] as String? ?? '').toUpperCase(),
       }..remove('');
@@ -188,10 +229,10 @@ class CardCatalogMatcher {
     }
     try {
       final rows = await db.rawQuery(
-          "SELECT DISTINCT UPPER(id) AS code FROM expansions WHERE id IS NOT NULL AND id != ''");
-      return {
-        for (final r in rows) (r['code'] as String? ?? '').toUpperCase(),
-      }..remove('');
+        "SELECT DISTINCT UPPER(id) AS code FROM expansions WHERE id IS NOT NULL AND id != ''",
+      );
+      return {for (final r in rows) (r['code'] as String? ?? '').toUpperCase()}
+        ..remove('');
     } catch (_) {
       return const {};
     }
@@ -200,17 +241,20 @@ class CardCatalogMatcher {
   Future<Set<String>> _knownSetIds(Database db) async {
     try {
       final rows = await db.rawQuery(
-          "SELECT DISTINCT id FROM expansions WHERE id IS NOT NULL AND id != ''");
-      return {
-        for (final r in rows) (r['id'] as String? ?? '').toLowerCase(),
-      }..remove('');
+        "SELECT DISTINCT id FROM expansions WHERE id IS NOT NULL AND id != ''",
+      );
+      return {for (final r in rows) (r['id'] as String? ?? '').toLowerCase()}
+        ..remove('');
     } catch (_) {
       return const {};
     }
   }
 
   Future<List<CardModel>> _candidates(
-      Database db, ParsedQuery parsed, String rawQuery) async {
+    Database db,
+    ParsedQuery parsed,
+    String rawQuery,
+  ) async {
     final text = TextNormalizer.normalize(rawQuery);
     if (text.isEmpty) {
       // Browse-all: true SQL paging, newest sets first.
@@ -237,8 +281,11 @@ class CardCatalogMatcher {
       // Typo tolerance: also when structured/name hits exist but none of
       // them actually matches the (mistyped) terms — e.g. "charzard"
       // LIKE-matches nothing, while "mew 151" must not be diluted.
-      final nameHit = out.any((c) => parsed.nameTerms.every(
-          (t) => TextNormalizer.normalize(c.cleanName).contains(t)));
+      final nameHit = out.any(
+        (c) => parsed.nameTerms.every(
+          (t) => TextNormalizer.normalize(c.cleanName).contains(t),
+        ),
+      );
       if (!nameHit) merge(await _ngramTypoSearch(db, parsed));
     }
     if (parsed.setToken != null &&
@@ -256,7 +303,9 @@ class CardCatalogMatcher {
   /// Exact structured matches: set (code/id/name) and/or collector
   /// number on `local_id_key`, restricted to name terms when present.
   Future<List<CardModel>> _structuredSearch(
-      Database db, ParsedQuery parsed) async {
+    Database db,
+    ParsedQuery parsed,
+  ) async {
     final where = <String>[];
     final args = <Object?>[];
 
@@ -277,7 +326,8 @@ class CardCatalogMatcher {
     }
     if (parsed.printedTotal != null) {
       where.add(
-          "(SELECT card_count_official FROM expansions WHERE id = c.expansion_id) = ?");
+        "(SELECT card_count_official FROM expansions WHERE id = c.expansion_id) = ?",
+      );
       args.add(parsed.printedTotal);
     }
     for (final term in parsed.nameTerms) {
@@ -295,8 +345,7 @@ class CardCatalogMatcher {
 
   /// Name search over `name_key`: every term must appear (AND), which
   /// keeps `charizard ex` from surfacing plain `Charizard`.
-  Future<List<CardModel>> _nameSearch(
-      Database db, ParsedQuery parsed) async {
+  Future<List<CardModel>> _nameSearch(Database db, ParsedQuery parsed) async {
     if (parsed.nameTerms.isEmpty) return const [];
     final where = <String>[];
     final args = <Object?>[];
@@ -304,7 +353,9 @@ class CardCatalogMatcher {
       where.add('name_key LIKE ?');
       args.add('%$term%');
     }
-    if (parsed.setCode != null || parsed.setId != null || parsed.number != null) {
+    if (parsed.setCode != null ||
+        parsed.setId != null ||
+        parsed.number != null) {
       final token = (parsed.setCode ?? parsed.setId)?.toLowerCase();
       if (token != null) {
         where.add('''(LOWER(expansion_id) = ?
@@ -329,7 +380,9 @@ class CardCatalogMatcher {
   /// Typo tolerance: cards sharing the most 3-grams with the mistyped
   /// term (e.g. `charzard` -> `charizard`).
   Future<List<CardModel>> _ngramTypoSearch(
-      Database db, ParsedQuery parsed) async {
+    Database db,
+    ParsedQuery parsed,
+  ) async {
     final scored = <String, int>{};
     for (final term in parsed.nameTerms) {
       if (term.length < 4) continue;
@@ -355,15 +408,17 @@ class CardCatalogMatcher {
       ids,
     );
     final cards = rows.map(CardModel.fromCatalogMap).toList();
-    cards.sort((a, b) =>
-        (scored[b.id] ?? 0).compareTo(scored[a.id] ?? 0));
+    cards.sort((a, b) => (scored[b.id] ?? 0).compareTo(scored[a.id] ?? 0));
     return cards;
   }
 
   /// Last-resort substring pass over the raw query text (set names,
   /// ids, numbers like `025/165`).
   Future<List<CardModel>> _fallbackLike(
-      Database db, ParsedQuery parsed, String normalizedRaw) async {
+    Database db,
+    ParsedQuery parsed,
+    String normalizedRaw,
+  ) async {
     final conditions = <String>[];
     final args = <Object?>[];
     for (final term in parsed.nameTerms) {
@@ -401,8 +456,7 @@ class CardCatalogMatcher {
     final compact = term.replaceAll(' ', '');
     if (compact.length < 3) return compact.isEmpty ? const [] : [compact];
     return {
-      for (var i = 0; i <= compact.length - 3; i++)
-        compact.substring(i, i + 3),
+      for (var i = 0; i <= compact.length - 3; i++) compact.substring(i, i + 3),
     }.toList();
   }
 

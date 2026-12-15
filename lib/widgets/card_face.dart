@@ -22,6 +22,7 @@ class CardFace extends StatelessWidget {
   /// Grid/collection tiles decode a 360px thumbnail (lazy, low memory);
   /// the detail hero keeps full quality.
   final bool thumbnail;
+  final bool offlineOnly;
 
   /// `contain` letterboxes the whole card inside its container
   /// (zero zoom/crop) — the default everywhere so VMAX/full-art
@@ -36,6 +37,7 @@ class CardFace extends StatelessWidget {
     this.tilt = 0,
     this.foilIntensity = 0.55,
     this.thumbnail = true,
+    this.offlineOnly = false,
     this.fit = BoxFit.contain,
   });
 
@@ -94,6 +96,7 @@ class CardFace extends StatelessWidget {
     if (file != null) {
       return _fileImage(file, key: 'pack-${card.id}');
     }
+    if (offlineOnly) return _placeholder();
     try {
       // Validate before handing to Image.network: an unparsable URL
       // would otherwise error into the fallback silently.

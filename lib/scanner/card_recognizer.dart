@@ -1,6 +1,10 @@
 import 'package:opencv_dart/opencv_dart.dart' as cv;
 
 import '../models/card_model.dart';
+import 'art_cropper.dart';
+import 'art_descriptor.dart';
+import 'art_index.dart';
+import 'art_matcher.dart';
 import 'card_candidate_resolver.dart';
 import 'card_rectifier.dart';
 import 'card_text_parser.dart';
@@ -9,6 +13,30 @@ import 'fingerprint_index.dart';
 import 'scanner_config.dart';
 
 enum ScanConfidence { high, medium, low }
+
+class ArtRecognitionResult {
+  final ScanResult result;
+  final ArtDecision decision;
+  final List<ArtCandidate> candidates;
+  final int orientation;
+  final double similarity0;
+  final double similarity180;
+  final ArtDescriptor? descriptor;
+  final bool ocrRan;
+  final ParsedCardText? parsed;
+
+  const ArtRecognitionResult({
+    required this.result,
+    required this.decision,
+    required this.candidates,
+    required this.orientation,
+    required this.similarity0,
+    required this.similarity180,
+    this.descriptor,
+    this.ocrRan = false,
+    this.parsed,
+  });
+}
 
 /// Recognition outcome (JOB 8).
 class ScanResult {
@@ -47,6 +75,7 @@ abstract final class ScanCombiner {
   static ScanResult combine({
     required List<CardModel> ocrCandidates,
     required List<FpCandidate> fingerprintTop,
+    List<CardModel> fingerprintCards = const [],
     required ParsedCardText parsed,
     int topK = 5,
     Map<String, int> timingsMs = const {},
@@ -79,7 +108,12 @@ abstract final class ScanCombiner {
         return ScanResult(
           confidence: ScanConfidence.high,
           best: ocrBest,
-          alternatives: _merge(ocrCandidates, fingerprintTop, topK),
+          alternatives: _merge(
+            ocrCandidates,
+            fingerprintCards,
+            fingerprintTop,
+            topK,
+          ),
           parsed: parsed,
           fingerprintDistance: fpBest.distance,
           timingsMs: timingsMs,
@@ -89,48 +123,54 @@ abstract final class ScanCombiner {
 
     if (fpStrong) {
       final best = fpBest;
-      final bestCard = _cardFor(ocrCandidates, fingerprintTop, best.cardId);
+      final bestCard = _cardFor(
+        ocrCandidates,
+        fingerprintCards,
+        fingerprintTop,
+        best.cardId,
+      );
       return ScanResult(
         confidence: ScanConfidence.high,
         best: bestCard,
-        alternatives: _merge(ocrCandidates, fingerprintTop, topK),
+        alternatives: _merge(
+          ocrCandidates,
+          fingerprintCards,
+          fingerprintTop,
+          topK,
+        ),
         parsed: parsed,
         fingerprintDistance: best.distance,
         timingsMs: timingsMs,
       );
     }
 
-    // Medium: exactly one signal.
-    if (ocrAgrees && ocrBest != null) {
+    // Medium: OCR can only support a candidate already present in the
+    // fingerprint/art top-K. It never pre-selects a single answer.
+    if (ocrAgrees &&
+        ocrBest != null &&
+        fingerprintTop.any((c) => c.cardId == ocrBest!.id)) {
       return ScanResult(
         confidence: ScanConfidence.medium,
-        best: ocrBest,
-        alternatives: _merge(ocrCandidates, fingerprintTop, topK),
+        best: null,
+        alternatives: _merge(
+          ocrCandidates,
+          fingerprintCards,
+          fingerprintTop,
+          topK,
+        ),
         parsed: parsed,
         fingerprintDistance: fpBest?.distance ?? -1,
         timingsMs: timingsMs,
       );
     }
-    if (fpBest != null &&
-        fpBest.distance <= ScannerConfig.kFpLoose &&
-        fingerprintTop.length > 1) {
-      // Single-signal fingerprint agreement within loose bound.
-      final bestCard = _cardFor(ocrCandidates, fingerprintTop, fpBest.cardId);
-      if (bestCard != null) {
-        return ScanResult(
-          confidence: ScanConfidence.medium,
-          best: bestCard,
-          alternatives: _merge(ocrCandidates, fingerprintTop, topK),
-          parsed: parsed,
-          fingerprintDistance: fpBest.distance,
-          timingsMs: timingsMs,
-        );
-      }
-    }
-
     return ScanResult(
       confidence: ScanConfidence.low,
-      alternatives: _merge(ocrCandidates, fingerprintTop, topK),
+      alternatives: _merge(
+        ocrCandidates,
+        fingerprintCards,
+        fingerprintTop,
+        topK,
+      ),
       parsed: parsed,
       fingerprintDistance: fpBest?.distance ?? -1,
       timingsMs: timingsMs,
@@ -148,9 +188,11 @@ abstract final class ScanCombiner {
   static bool _ocrStrong(ParsedCardText p, CardModel cand) {
     if (p.number == null) return false;
     if (p.number != cand.normalizedNumber) return false;
-    final hasTotalOrSet =
-        p.printedTotal != null || (p.setCode != null && p.setCode!.isNotEmpty);
-    if (!hasTotalOrSet) return false;
+    if (p.printedTotal == null ||
+        cand.printedTotal == null ||
+        p.printedTotal != cand.printedTotal) {
+      return false;
+    }
     if (p.nameGuess != null && p.nameGuess!.isNotEmpty) {
       final g = p.nameGuess!.toLowerCase();
       if (!cand.cleanName.toLowerCase().contains(g) &&
@@ -169,12 +211,19 @@ abstract final class ScanCombiner {
     return _ocrStrong(p, cand);
   }
 
+  static bool ocrMatchesCandidate(ParsedCardText p, CardModel cand) =>
+      _ocrStrong(p, cand);
+
   static CardModel? _cardFor(
     List<CardModel> ocr,
+    List<CardModel> fingerprintCards,
     List<FpCandidate> fps,
     String id,
   ) {
     for (final c in ocr) {
+      if (c.id == id) return c;
+    }
+    for (final c in fingerprintCards) {
       if (c.id == id) return c;
     }
     return null;
@@ -182,17 +231,19 @@ abstract final class ScanCombiner {
 
   static List<CardModel> _merge(
     List<CardModel> ocr,
+    List<CardModel> fingerprintCards,
     List<FpCandidate> fps,
     int topK,
   ) {
     final seen = <String>{};
     final out = <CardModel>[];
-    for (final c in ocr) {
+    for (final c in fingerprintCards) {
       if (seen.add(c.id)) out.add(c);
       if (out.length >= topK) return out;
     }
-    for (final _ in fps) {
-      if (out.length >= topK) break;
+    for (final c in ocr) {
+      if (seen.add(c.id)) out.add(c);
+      if (out.length >= topK) return out;
     }
     return out;
   }
@@ -271,17 +322,14 @@ class CardRecognizer {
       final m = await cardById(c.cardId);
       if (m != null) fpModels[c.cardId] = m;
     }
-    final mergedOcr = [
-      ...ocrCandidates,
+    final fingerprintCards = [
       for (final c in top)
-        if (fpModels[c.cardId] != null &&
-            !ocrCandidates.any((o) => o.id == c.cardId))
-          fpModels[c.cardId]!,
+        if (fpModels[c.cardId] != null) fpModels[c.cardId]!,
     ];
-
     var result = ScanCombiner.combine(
-      ocrCandidates: mergedOcr,
+      ocrCandidates: ocrCandidates,
       fingerprintTop: top,
+      fingerprintCards: fingerprintCards,
       parsed: parsed,
       timingsMs: timings,
     );
@@ -306,6 +354,222 @@ class CardRecognizer {
       }
     }
     return result;
+  }
+
+  Future<ArtRecognitionResult> recognizeArtwork({
+    required cv.Mat rectifiedBgr,
+    required cv.Mat legacyRectifiedBgr,
+    required ArtIndex artIndex,
+    required Future<List<CardModel>> Function(Iterable<String> ids) cardsByIds,
+    required Future<ParsedCardText> Function() ocr,
+    required Future<List<CardModel>> Function(ParsedCardText parsed) resolveOcr,
+    Map<String, int> timingsMs = const {},
+  }) async {
+    final timings = Map<String, int>.from(timingsMs);
+    if (!artIndex.isAvailable) {
+      final fallback = await _legacyFallback(
+        legacyRectifiedBgr,
+        ocr,
+        resolveOcr,
+        cardsByIds,
+        timings,
+      );
+      return ArtRecognitionResult(
+        result: fallback,
+        decision: ArtDecision.fallback,
+        candidates: const [],
+        orientation: 0,
+        similarity0: 0,
+        similarity180: 0,
+      );
+    }
+
+    final sw = Stopwatch()..start();
+    final candidates0 = await _artCandidates(rectifiedBgr, artIndex);
+    timings['art0'] = sw.elapsedMilliseconds;
+    sw.reset();
+    final rotated = CardRectifier.rotate180(rectifiedBgr);
+    List<ArtCandidate> candidates180;
+    try {
+      candidates180 = await _artCandidates(rotated, artIndex);
+    } finally {
+      rotated.dispose();
+    }
+    timings['art180'] = sw.elapsedMilliseconds;
+
+    final evaluation = ArtMatcher.evaluate(
+      candidates0: candidates0,
+      candidates180: candidates180,
+    );
+    final candidates = evaluation.candidates;
+    final orientation = evaluation.orientation;
+    final similarity0 = evaluation.similarity0;
+    final similarity180 = evaluation.similarity180;
+    final best = candidates.firstOrNull;
+    if (best == null) {
+      return ArtRecognitionResult(
+        result: ScanResult(
+          confidence: ScanConfidence.low,
+          parsed: const ParsedCardText(),
+          timingsMs: timings,
+        ),
+        decision: ArtDecision.fallback,
+        candidates: const [],
+        orientation: orientation,
+        similarity0: similarity0,
+        similarity180: similarity180,
+      );
+    }
+
+    if (evaluation.decision == ArtDecision.fallback &&
+        best.similarity >= ScannerConfig.kArtMinSimilarity) {
+      final cards = await cardsByIds(candidates.take(5).map((c) => c.cardId));
+      return ArtRecognitionResult(
+        result: ScanResult(
+          confidence: ScanConfidence.low,
+          alternatives: cards.take(5).toList(),
+          parsed: const ParsedCardText(),
+          timingsMs: timings,
+        ),
+        decision: ArtDecision.fallback,
+        candidates: candidates,
+        orientation: orientation,
+        similarity0: similarity0,
+        similarity180: similarity180,
+      );
+    }
+
+    final cards = await cardsByIds(candidates.take(30).map((c) => c.cardId));
+    final cardById = {for (final card in cards) card.id: card};
+    final bestCard = cardById[best.cardId];
+    if (bestCard == null) {
+      return ArtRecognitionResult(
+        result: ScanResult(
+          confidence: ScanConfidence.low,
+          alternatives: cards.take(5).toList(),
+          parsed: const ParsedCardText(),
+          timingsMs: timings,
+        ),
+        decision: ArtDecision.fallback,
+        candidates: candidates,
+        orientation: orientation,
+        similarity0: similarity0,
+        similarity180: similarity180,
+      );
+    }
+
+    sw.reset();
+    final resolution = await ArtMatcher.resolve(
+      evaluation: evaluation,
+      cards: cards,
+      ocr: ocr,
+      resolveOcr: resolveOcr,
+    );
+    if (resolution.ocrRan) timings['ocr'] = sw.elapsedMilliseconds;
+    if (resolution.decision == ArtDecision.high) {
+      return ArtRecognitionResult(
+        result: ScanResult(
+          confidence: ScanConfidence.high,
+          best: resolution.best,
+          alternatives: resolution.alternatives,
+          parsed: resolution.parsed,
+          timingsMs: timings,
+        ),
+        decision: ArtDecision.high,
+        candidates: candidates,
+        orientation: orientation,
+        similarity0: similarity0,
+        similarity180: similarity180,
+      );
+    }
+
+    if (resolution.decision == ArtDecision.tie) {
+      return ArtRecognitionResult(
+        result: ScanResult(
+          confidence: resolution.best == null
+              ? ScanConfidence.low
+              : ScanConfidence.high,
+          best: resolution.best,
+          alternatives: resolution.alternatives,
+          parsed: resolution.parsed,
+          timingsMs: timings,
+        ),
+        decision: ArtDecision.tie,
+        candidates: candidates,
+        orientation: orientation,
+        similarity0: similarity0,
+        similarity180: similarity180,
+        ocrRan: resolution.ocrRan,
+        parsed: resolution.parsed,
+      );
+    }
+
+    final fallback = await _legacyFallback(
+      legacyRectifiedBgr,
+      ocr,
+      resolveOcr,
+      cardsByIds,
+      timings,
+    );
+    return ArtRecognitionResult(
+      result: fallback,
+      decision: ArtDecision.fallback,
+      candidates: candidates,
+      orientation: orientation,
+      similarity0: similarity0,
+      similarity180: similarity180,
+    );
+  }
+
+  Future<List<ArtCandidate>> _artCandidates(
+    cv.Mat rectifiedBgr,
+    ArtIndex artIndex,
+  ) async {
+    final byId = <String, ArtCandidate>{};
+    for (final layout in ArtLayout.values) {
+      final crop = ArtCropper.cropArt(rectifiedBgr, layout);
+      try {
+        final descriptor = ArtDescriptor.fromCrop(crop);
+        for (final candidate in artIndex.topK(
+          descriptor,
+          k: ScannerConfig.kArtTopK,
+        )) {
+          if (candidate.layout != layout) continue;
+          final previous = byId[candidate.cardId];
+          if (previous == null || candidate.similarity > previous.similarity) {
+            byId[candidate.cardId] = candidate;
+          }
+        }
+      } finally {
+        crop.dispose();
+      }
+    }
+    final candidates = byId.values.toList()
+      ..sort((a, b) => b.similarity.compareTo(a.similarity));
+    return candidates.take(ScannerConfig.kArtTopK).toList();
+  }
+
+  Future<ScanResult> _legacyFallback(
+    cv.Mat rectifiedBgr,
+    Future<ParsedCardText> Function() ocr,
+    Future<List<CardModel>> Function(ParsedCardText parsed) resolveOcr,
+    Future<List<CardModel>> Function(Iterable<String> ids) cardsByIds,
+    Map<String, int> timings,
+  ) async {
+    final sw = Stopwatch()..start();
+    final parsed = await ocr();
+    timings['ocr'] = sw.elapsedMilliseconds;
+    final candidates = await resolveOcr(parsed);
+    return recognize(
+      rectifiedBgr: rectifiedBgr,
+      parsed: parsed,
+      ocrCandidatesFuture: Future.value(candidates),
+      cardById: (id) async {
+        final matches = await cardsByIds([id]);
+        return matches.firstOrNull;
+      },
+      timingsMs: timings,
+    );
   }
 }
 

@@ -1,0 +1,90 @@
+{
+  "config": {
+    "artCanvasHeight": 352,
+    "artCanvasWidth": 252,
+    "artMargin": 0.06,
+    "artMinSimilarity": 0.86,
+    "artTieBand": 0.02,
+    "claheClip": 2.0,
+    "claheTile": 8,
+    "colorHeight": 4,
+    "colorSimilarityWeight": 0.3,
+    "colorWidth": 4,
+    "dhashHeight": 8,
+    "dhashWidth": 9,
+    "glareThreshold": 250,
+    "hashSimilarityWeight": 0.7,
+    "orientGap": 0.01,
+    "phashBlock": 12,
+    "phashSize": 48,
+    "rectifyShrink": 0.01
+  },
+  "fixtures": [
+    {
+      "cardId": "2011bw-1",
+      "layout": 0,
+      "samples": [
+        {
+          "color": "fff5fffff8fffffffffbffffffecfffff7ffffedfffff6fffff2fffff4ffffe9ffffeefffff8fffff5fffff5fffff3ff",
+          "dhash": "4c5e4c6a28ca2f39",
+          "height": 138,
+          "kind": "reference",
+          "phash": "48f48fd33748a313",
+          "width": 218
+        },
+        {
+          "color": "fff0fffff8fffffeffffffffffeafffff6fffff8fffff9fffff1fffff4ffffeefffff2fffff7fffff5fffff4ffffefff",
+          "dhash": "ac5fabc32b8a2e39",
+          "height": 138,
+          "kind": "photo",
+          "phash": "1ef19f6906c0b30b",
+          "width": 218
+        }
+      ]
+    },
+    {
+      "cardId": "base1-1",
+      "layout": 1,
+      "samples": [
+        {
+          "color": "fffffbfffff3f9fff1d2ffe99fffe1ffffffffffffaeffdda5ffdfffffffffffffbeffded0ffe4ffffffffffffdcffea",
+          "dhash": "f2968c9c8e869636",
+          "height": 141,
+          "kind": "reference",
+          "phash": "5f26c1f22f30e0ca",
+          "width": 208
+        },
+        {
+          "color": "fffffffffff1ffffefffffeaffffecffffffffffffd4ffdcffffe8ffffffffffffebffdceeffe1fffffffffffffaffe8",
+          "dhash": "76961c1c2cb696b6",
+          "height": 141,
+          "kind": "photo",
+          "phash": "4beec1360b30e0f9",
+          "width": 208
+        }
+      ]
+    },
+    {
+      "cardId": "30th-129",
+      "layout": 2,
+      "samples": [
+        {
+          "color": "fffffffff8fffffffffff0fffffbffffedfffff2fffff3fffffffffffefffff3ffffffffffffffffffffffffffffffff",
+          "dhash": "8e6ece68ac0ad474",
+          "height": 296,
+          "kind": "reference",
+          "phash": "28edae612c6aa752",
+          "width": 212
+        },
+        {
+          "color": "fffffffff7ffffffffffebfffffbffffe9fffff1fffff0fffffffffffdfffff7ffffffffffffffffffffffffffffffff",
+          "dhash": "8c4e8c6c860ad539",
+          "height": 296,
+          "kind": "photo",
+          "phash": "08cdaa66ad6b9712",
+          "width": 212
+        }
+      ]
+    }
+  ]
+}

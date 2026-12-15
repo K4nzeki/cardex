@@ -102,4 +102,41 @@ abstract final class ScannerConfig {
 
   /// Analyze every Nth camera frame. Prompt: every 2nd–3rd frame.
   static const int kLiveFrameStride = 2;
+
+  // ---- Artwork matching (measured by tools/art_spike.py) ----
+
+  /// Rectified canvas used by the artwork descriptor.
+  static const int kArtCanvasWidth = 252;
+  static const int kArtCanvasHeight = 352;
+
+  /// Grayscale DCT and dHash sizes.
+  static const int kArtPhashSize = 48;
+  static const int kArtPhashBlock = 12;
+  static const int kArtDhashWidth = 9;
+  static const int kArtDhashHeight = 8;
+
+  /// Lab colour-layout dimensions and normalisation.
+  static const int kArtColorWidth = 4;
+  static const int kArtColorHeight = 4;
+  static const double kArtClaheClip = 2.0;
+  static const int kArtClaheTile = 8;
+  static const int kArtGlareThreshold = 250;
+
+  /// Similarity weights. The 48x48 hash is the primary evidence; Lab
+  /// colour prevents near-identical layouts from selecting the wrong art.
+  static const double kArtHashSimilarityWeight = 0.70;
+  static const double kArtColorSimilarityWeight = 0.30;
+
+  /// Conservative gate measured on 500 perturbed real cards:
+  /// recall@5=80.2%, wrong_high=0, correct_high=124, ambiguous=35,
+  /// low=341. These values intentionally prioritize zero wrong answers
+  /// over the unmet 85% direct-answer target.
+  static const double kArtMinSimilarity = 0.86;
+  static const double kArtMargin = 0.060;
+  static const double kArtOrientGap = 0.010;
+  static const double kArtTieBand = 0.020;
+  static const double kRectifyShrink = 0.010;
+
+  /// Number of art candidates kept for tie resolution/fallback.
+  static const int kArtTopK = 30;
 }

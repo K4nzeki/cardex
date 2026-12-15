@@ -2,9 +2,11 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:math' as math;
 
 import 'package:camera/camera.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
 import 'package:opencv_dart/opencv_dart.dart' as cv;
@@ -14,15 +16,21 @@ import '../core/app_theme.dart';
 import '../data/db/card_catalog_database.dart';
 import '../data/db/card_catalog_matcher.dart';
 import '../models/card_model.dart';
+import '../scanner/art_index.dart';
+import '../scanner/art_matcher.dart';
+import '../scanner/art_cropper.dart';
+import '../scanner/art_descriptor.dart';
 import '../scanner/card_candidate_resolver.dart';
 import '../scanner/card_detector.dart';
 import '../scanner/card_rectifier.dart';
 import '../scanner/card_recognizer.dart';
 import '../scanner/card_text_parser.dart';
+import '../scanner/fingerprint.dart';
 import '../scanner/fingerprint_index.dart';
 import '../scanner/preview_mapping.dart';
 import '../scanner/scan_controller.dart';
 import '../scanner/scanner_config.dart';
+import '../scanner/scan_diagnostics.dart';
 import '../scanner/scanner_worker.dart';
 import '../widgets/card_face.dart';
 import 'add_card_screen.dart';
@@ -45,6 +53,7 @@ class _ScannerScreenState extends State<ScannerScreen>
   final ScanController _scan = ScanController();
   ScannerWorker? _worker;
   FingerprintIndex? _index;
+  ArtIndex? _artIndex;
   TextRecognizer? _textRecognizer;
 
   List<NormPoint>? _smoothedQuad;
@@ -146,8 +155,10 @@ class _ScannerScreenState extends State<ScannerScreen>
     try {
       final db = await CardCatalogDatabase.instance.database;
       _index = await FingerprintIndex.load(db);
+      _artIndex = await ArtIndex.load();
     } catch (_) {
       _index = null; // OCR-only recognition still works
+      _artIndex = null;
     }
   }
 
@@ -412,61 +423,140 @@ class _ScannerScreenState extends State<ScannerScreen>
     print(
       '[CardexScan] still re-detect: ${det == null ? "FAILED (no quad on still)" : "found passes=${det.passesGates}"} (${timings['detect']}ms, still=${gray.width}x${gray.height})',
     );
-    if (det == null) {
+    if (!ArtMatcher.acceptsStill(det)) {
+      if (kDebugMode && _showDebug) {
+        await ScanDiagnostics.write(
+          still: still,
+          detection: det,
+          decision: 'gate-fail',
+          timings: timings,
+          candidates: const [],
+          candidateCards: const [],
+          result: ScanResult(
+            confidence: ScanConfidence.low,
+            parsed: const ParsedCardText(),
+            timingsMs: timings,
+          ),
+          parsed: const ParsedCardText(),
+          ocrRan: false,
+          layout: ArtLayout.standard,
+          orientation: 0,
+          similarity0: -1,
+          similarity180: -1,
+          descriptor: null,
+          oldFingerprint: null,
+          oldFingerprintDistances: const {},
+        );
+      }
       gray.dispose();
       still.dispose();
       return null;
     }
+    final validDet = det!;
 
     sw.reset();
     // Detected quad is normalized; convert to still pixels.
     final q = [
-      for (final p in det.quad)
+      for (final p in validDet.quad)
         cv.Point((p.x * still.width).round(), (p.y * still.height).round()),
     ];
-    final rectified = CardRectifier.rectify(still, q);
+    final artRectified = CardRectifier.rectify(
+      still,
+      q,
+      shrink: ScannerConfig.kRectifyShrink,
+    );
+    final legacyRectified = CardRectifier.rectify(still, q);
     for (final p in q) {
       p.dispose();
     }
     gray.dispose();
     timings['warp'] = sw.elapsedMilliseconds;
 
-    // OCR bottom/top strips (main isolate — ML Kit requirement).
-    sw.reset();
-    final parsed = await _ocrStrips(rectified);
-    timings['ocr'] = sw.elapsedMilliseconds;
-
-    sw.reset();
-    final ocrFuture = CardCandidateResolver.resolve(parsed);
     final index = _index;
     if (index == null) {
-      // OCR-only path.
-      final ocr = await ocrFuture;
       still.dispose();
-      rectified.dispose();
-      if (ocr.isEmpty) return null;
-      final best = ocr.first;
-      final strong = ScanCombiner.ocrOnlyHigh(parsed, best);
-      return ScanResult(
-        confidence: strong ? ScanConfidence.high : ScanConfidence.low,
-        best: strong ? best : null,
-        alternatives: ocr.take(5).toList(),
-        parsed: parsed,
-        timingsMs: timings,
-      );
+      artRectified.dispose();
+      legacyRectified.dispose();
+      return null;
     }
 
     final recognizer = CardRecognizer(index);
-    final result = await recognizer.recognize(
-      rectifiedBgr: rectified,
-      parsed: parsed,
-      ocrCandidatesFuture: ocrFuture,
-      cardById: CardCatalogMatcher.instance.cardById,
+    final artResult = await recognizer.recognizeArtwork(
+      rectifiedBgr: artRectified,
+      legacyRectifiedBgr: legacyRectified,
+      artIndex: _artIndex ?? ArtIndex.empty(),
+      cardsByIds: CardCatalogMatcher.instance.cardsByIds,
+      ocr: () => _ocrStrips(artRectified),
+      resolveOcr: CardCandidateResolver.resolve,
       timingsMs: timings,
     );
+    final result = artResult.result;
     timings['total'] = sw.elapsedMilliseconds;
+    timings['art'] = (timings['art0'] ?? 0) + (timings['art180'] ?? 0);
+    timings['index'] = timings['art']!;
+    timings['verify'] = 0;
+    if (kDebugMode && _showDebug) {
+      final layout = artResult.candidates.isEmpty
+          ? ArtLayout.standard
+          : artResult.candidates.first.layout;
+      final oriented = artResult.orientation == 180
+          ? CardRectifier.rotate180(artRectified)
+          : null;
+      final crop = ArtCropper.cropArt(oriented ?? artRectified, layout);
+      final normalized = ArtDescriptor.normalizeGray(crop);
+      final rotatedForDiagnostics = CardRectifier.rotate180(artRectified);
+      final rotatedCrop = ArtCropper.cropArt(rotatedForDiagnostics, layout);
+      final normalized180 = ArtDescriptor.normalizeGray(rotatedCrop);
+      final descriptor = ArtDescriptor.fromCrop(crop);
+      final oldFingerprint = CardRecognizer(index)
+          .fingerprintRectified(legacyRectified);
+      final candidateCards = await CardCatalogMatcher.instance.cardsByIds(
+        artResult.candidates.take(10).map((c) => c.cardId),
+      );
+      final oldDistances = <String, int>{};
+      for (final candidate in artResult.candidates.take(10)) {
+        final idx = _index?.ids.indexOf(candidate.cardId) ?? -1;
+        if (idx >= 0) {
+          oldDistances[candidate.cardId] = Fingerprint.hamming(
+            oldFingerprint,
+            _index!.fingerprintAt(idx),
+          );
+        }
+      }
+      try {
+        await ScanDiagnostics.write(
+          still: still,
+          detection: validDet,
+          decision: artResult.decision.name,
+          timings: timings,
+          candidates: artResult.candidates,
+          candidateCards: candidateCards,
+          result: result,
+          parsed: artResult.parsed,
+          ocrRan: artResult.ocrRan,
+          layout: layout,
+          orientation: artResult.orientation,
+          similarity0: artResult.similarity0,
+          similarity180: artResult.similarity180,
+          descriptor: descriptor,
+          oldFingerprint: oldFingerprint,
+          oldFingerprintDistances: oldDistances,
+          rectified: artRectified,
+          artCrop: normalized,
+          artCrop180: normalized180,
+        );
+      } finally {
+        normalized.dispose();
+        crop.dispose();
+        oriented?.dispose();
+        normalized180.dispose();
+        rotatedCrop.dispose();
+        rotatedForDiagnostics.dispose();
+      }
+    }
     still.dispose();
-    rectified.dispose();
+    artRectified.dispose();
+    legacyRectified.dispose();
     return result;
   }
 
@@ -505,9 +595,11 @@ class _ScannerScreenState extends State<ScannerScreen>
     final y0 = (h * topFrac).floor();
     final y1 = (h * (topFrac + heightFrac)).floor().clamp(y0 + 1, h);
     final strip = cv.Mat.fromMat(bgr, roi: cv.Rect(0, y0, w, y1 - y0));
+    final targetWidth = math.max(600, w * 2);
+    final targetHeight = math.max(80, (y1 - y0) * 2);
     final up = cv.resize(strip, (
-      w * 2,
-      (y1 - y0) * 2,
+      targetWidth,
+      targetHeight,
     ), interpolation: cv.INTER_LINEAR);
     strip.dispose();
     final tmp = File(
@@ -528,6 +620,7 @@ class _ScannerScreenState extends State<ScannerScreen>
 
   Future<void> _showResultSheet(ScanResult result) async {
     if (!mounted) return;
+    final alternatives = result.alternatives.take(5).toList();
     await showCupertinoModalPopup<void>(
       context: context,
       builder: (sheetContext) => CupertinoActionSheet(
@@ -542,6 +635,7 @@ class _ScannerScreenState extends State<ScannerScreen>
                         card: result.best!,
                         variant: CardVariant.defaultFor(result.best!),
                         foilIntensity: 0,
+                        offlineOnly: true,
                       ),
                     ),
                   ),
@@ -559,11 +653,7 @@ class _ScannerScreenState extends State<ScannerScreen>
               )
             : Text('Not sure — ${result.alternatives.length} possibilities'),
         message: result.best == null
-            ? Text(
-                result.alternatives
-                    .map((c) => '${c.displayName} #${c.number}')
-                    .join('\n'),
-              )
+            ? const Text('Choose the closest match')
             : null,
         actions: [
           if (result.best != null)
@@ -579,7 +669,7 @@ class _ScannerScreenState extends State<ScannerScreen>
               },
               child: const Text('Add to collection'),
             ),
-          if (result.confidence == ScanConfidence.low)
+          if (result.best == null)
             CupertinoActionSheetAction(
               onPressed: () {
                 Navigator.of(sheetContext).pop();
@@ -587,6 +677,48 @@ class _ScannerScreenState extends State<ScannerScreen>
               },
               child: const Text('Scan again'),
             ),
+          if (result.best == null)
+            for (final card in alternatives)
+              CupertinoActionSheetAction(
+                onPressed: () {
+                  Navigator.of(sheetContext).pop();
+                  Navigator.of(context).push(
+                    CupertinoPageRoute<void>(
+                      builder: (_) => AddCardScreen(initialCard: card),
+                    ),
+                  );
+                },
+                child: Row(
+                  children: [
+                    SizedBox(
+                      width: 42,
+                      child: AspectRatio(
+                        aspectRatio: 0.68,
+                        child: CardFace(
+                          card: card,
+                          variant: CardVariant.defaultFor(card),
+                          foilIntensity: 0,
+                          offlineOnly: true,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(card.displayName),
+                          Text(
+                            '${card.setName} · #${card.number}',
+                            style: AppTheme.caption,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
           CupertinoActionSheetAction(
             onPressed: () => Navigator.of(sheetContext).pop(),
             child: const Text('Scan next'),
