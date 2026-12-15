@@ -27,13 +27,13 @@ import '../scanner/card_recognizer.dart';
 import '../scanner/card_text_parser.dart';
 import '../scanner/fingerprint.dart';
 import '../scanner/fingerprint_index.dart';
-import '../scanner/preview_mapping.dart';
 import '../scanner/scan_controller.dart';
 import '../scanner/scanner_config.dart';
 import '../scanner/scan_diagnostics.dart';
 import '../scanner/scanner_worker.dart';
 import '../widgets/card_face.dart';
 import 'add_card_screen.dart';
+import 'scanner_widgets.dart';
 
 /// Live card scanner (JOB 9): auto-detect → auto-crop → auto-capture
 /// → offline recognition → result sheet → reuses [AddCardScreen].
@@ -69,6 +69,8 @@ class _ScannerScreenState extends State<ScannerScreen>
   bool _capturing = false;
   bool _flashGreen = false;
   String? _hint;
+  ArtRecognitionResult? _activeArtResult;
+  bool _showMatchPanel = false;
 
   @override
   void initState() {
@@ -367,7 +369,8 @@ class _ScannerScreenState extends State<ScannerScreen>
         }),
       );
 
-      final result = await _recognizeStill(file.path);
+      final artResult = await _recognizeStill(file.path);
+      final result = artResult?.result;
       print(
         '[CardexScan] still result: ${result == null ? "null (re-detect failed)" : "${result.confidence.name} best=${result.best?.id} alts=${result.alternatives.length} parsed=${result.parsed}"} in ${swAll.elapsedMilliseconds}ms',
       );
@@ -385,10 +388,15 @@ class _ScannerScreenState extends State<ScannerScreen>
       _scan.onEvent(
         RecognitionDone(lowConfidence: result.confidence == ScanConfidence.low),
       );
+      if (result.best != null) {
+        setState(() {
+          _activeArtResult = artResult;
+          _showMatchPanel = true;
+        });
+        return;
+      }
       await _showResultSheet(result);
-      // Sheet closed -> WaitingForNewCard until the card changes.
-      _scan.onEvent(const ResultDismissed());
-      await _startStream();
+      await _dismissResult();
     } catch (_) {
       if (mounted) {
         _scan.onEvent(const StillCheckFailed());
@@ -402,7 +410,7 @@ class _ScannerScreenState extends State<ScannerScreen>
   /// Still pipeline: re-detect on the full-res still → warp → OCR
   /// strips → fingerprint + resolver → [ScanResult].
   /// Returns null when re-detection fails (still-check failure).
-  Future<ScanResult?> _recognizeStill(String stillPath) async {
+  Future<ArtRecognitionResult?> _recognizeStill(String stillPath) async {
     final timings = <String, int>{};
     final sw = Stopwatch()..start();
     final bytes = await File(stillPath).readAsBytes();
@@ -557,7 +565,18 @@ class _ScannerScreenState extends State<ScannerScreen>
     still.dispose();
     artRectified.dispose();
     legacyRectified.dispose();
-    return result;
+    return artResult;
+  }
+
+  Future<void> _dismissResult() async {
+    if (mounted) {
+      setState(() {
+        _showMatchPanel = false;
+        _activeArtResult = null;
+      });
+    }
+    _scan.onEvent(const ResultDismissed());
+    await _startStream();
   }
 
   Future<ParsedCardText> _ocrStrips(cv.Mat rectifiedBgr) async {
@@ -748,7 +767,10 @@ class _ScannerScreenState extends State<ScannerScreen>
         border: null,
         middle: GestureDetector(
           onLongPress: () => setState(() => _showDebug = !_showDebug),
-          child: const Text('Scan a card', style: AppTheme.navTitle),
+          child: const Text(
+            'Card Scanner - Visual Art Match',
+            style: AppTheme.navTitle,
+          ),
         ),
         trailing: Row(
           mainAxisSize: MainAxisSize.min,
@@ -758,6 +780,15 @@ class _ScannerScreenState extends State<ScannerScreen>
               onPressed: _toggleTorch,
               child: Icon(
                 _torchOn ? CupertinoIcons.bolt_fill : CupertinoIcons.bolt,
+                size: 22,
+                color: AppTheme.brandIndigo,
+              ),
+            ),
+            CupertinoButton(
+              padding: EdgeInsets.zero,
+              onPressed: _showInfoDialog,
+              child: const Icon(
+                CupertinoIcons.info,
                 size: 22,
                 color: AppTheme.brandIndigo,
               ),
@@ -812,62 +843,186 @@ class _ScannerScreenState extends State<ScannerScreen>
   }
 
   Widget _previewStack(CameraController c) {
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        CameraPreview(c),
-        if (_smoothedQuad != null)
-          CustomPaint(
-            painter: _QuadPainter(
-              quad: _smoothedQuad!,
-              state: _scan.state,
-              progress: _scan.progress,
-              analysisW: _analysisW,
-              analysisH: _analysisH,
-              sensorOrientation:
-                  _controllerDescription?.sensorOrientation ?? 270,
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final size = constraints.biggest;
+        final mappedQuad = _smoothedQuad == null
+            ? null
+            : ScannerViewfinderGeometry.mappedQuad(
+                normalizedQuad: [
+                  for (final point in _smoothedQuad!) Offset(point.x, point.y),
+                ],
+                analysisW: _analysisW,
+                analysisH: _analysisH,
+                size: size,
+                sensorOrientation:
+                    _controllerDescription?.sensorOrientation ?? 270,
+              );
+        final artPolygon = ScannerViewfinderGeometry.artworkPolygon(
+          mappedQuad ?? ScannerViewfinderGeometry.defaultGuide(size),
+        );
+        final calloutTop = math.max(68, artPolygon[1].dy - 46).toDouble();
+        final calloutLeft = math
+            .min(
+              math.max(8, artPolygon[1].dx - 184),
+              math.max(8, size.width - 192),
+            )
+            .toDouble();
+        final showCallout =
+            _scan.state == ScanState.capturing ||
+            _scan.state == ScanState.recognizing ||
+            (_scan.state == ScanState.showingResult &&
+                _activeArtResult != null);
+        final disableAnimations = MediaQuery.of(context).disableAnimations;
+        final activeResult = _activeArtResult;
+        final resultCard = activeResult?.result.best;
+
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            CameraPreview(c),
+            CustomPaint(
+              painter: ScannerViewfinderPainter(
+                quad: mappedQuad,
+                state: _scan.state,
+                progress: _scan.progress,
+              ),
             ),
-          ),
-        if (_flashGreen) Container(color: const Color(0x6600C853)),
-        Positioned(
-          left: 16,
-          right: 16,
-          bottom: 20,
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-            decoration: BoxDecoration(
-              color: AppTheme.surface.withValues(alpha: 0.92),
-              borderRadius: BorderRadius.circular(12),
+            const Positioned(
+              top: 12,
+              left: 12,
+              right: 12,
+              child: Center(child: ScannerModePill()),
             ),
-            child: Text(
-              _hint ?? 'Point the camera at a card',
-              textAlign: TextAlign.center,
-              style: AppTheme.subhead,
+            Positioned(
+              top: 60,
+              left: 12,
+              right: 12,
+              child: Center(
+                child: ScannerStatusBadge(
+                  text: _statusText,
+                  state: _scan.state,
+                ),
+              ),
             ),
-          ),
+            if (showCallout)
+              Positioned(
+                left: calloutLeft,
+                top: calloutTop,
+                child: ScannerArtworkCallout(
+                  similarity: activeResult?.topSimilarity,
+                ),
+              ),
+            if (_flashGreen) Container(color: const Color(0x6600C853)),
+            Positioned(
+              right: 16,
+              bottom: 20,
+              child: ScannerCaptureButton(
+                onPressed:
+                    (_scan.state == ScanState.searching ||
+                            _scan.state == ScanState.locking) &&
+                        !_capturing &&
+                        !_initializing
+                    ? () => unawaited(_captureStill(_lastDetection))
+                    : null,
+              ),
+            ),
+            if (_showDebug && _lastDetection != null)
+              Positioned(
+                top: 112,
+                left: 12,
+                child: Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: const Color(0xCC000000),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    'sharp=${_lastDetection!.sharpness.toStringAsFixed(0)}\n'
+                    'luma=${_lastDetection!.meanLuma.toStringAsFixed(1)}\n'
+                    'glare=${(_lastDetection!.glareFrac * 100).toStringAsFixed(1)}%\n'
+                    'area=${(_lastDetection!.areaFrac * 100).toStringAsFixed(0)}%\n'
+                    'detect=${_lastDetection!.detectMs}ms\n'
+                    'state=${_scan.state.name}',
+                    style: const TextStyle(
+                      fontSize: 11,
+                      color: Color(0xFFFFFFFF),
+                    ),
+                  ),
+                ),
+              ),
+            if (resultCard != null)
+              Positioned.fill(
+                child: IgnorePointer(
+                  ignoring: !_showMatchPanel,
+                  child: AnimatedSlide(
+                    offset: _showMatchPanel ? Offset.zero : const Offset(0, 1),
+                    duration: disableAnimations
+                        ? Duration.zero
+                        : const Duration(milliseconds: 250),
+                    curve: Curves.easeOutCubic,
+                    child: AnimatedOpacity(
+                      opacity: _showMatchPanel ? 1 : 0,
+                      duration: disableAnimations
+                          ? Duration.zero
+                          : const Duration(milliseconds: 250),
+                      child: Align(
+                        alignment: Alignment.bottomCenter,
+                        child: ScannerMatchPanel(
+                          card: resultCard,
+                          confidence: activeResult!.result.confidence,
+                          similarity: activeResult.topSimilarity,
+                          onAdd: () {
+                            unawaited(_dismissResult());
+                            Navigator.of(context).push(
+                              CupertinoPageRoute<void>(
+                                builder: (_) =>
+                                    AddCardScreen(initialCard: resultCard),
+                              ),
+                            );
+                          },
+                          onDismiss: () => unawaited(_dismissResult()),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
+
+  String get _statusText => switch (_scan.state) {
+    ScanState.searching => _hint ?? 'Point the camera at a card',
+    ScanState.locking => 'Hold steady…',
+    ScanState.capturing || ScanState.recognizing => 'Analyzing Visual Art...',
+    ScanState.showingResult =>
+      _activeArtResult?.result.best == null
+          ? 'No confident match'
+          : 'Match found',
+    ScanState.waitingForNewCard => 'Remove the card to scan the next',
+  };
+
+  void _showInfoDialog() {
+    showCupertinoDialog<void>(
+      context: context,
+      builder: (dialogContext) => CupertinoAlertDialog(
+        title: const Text('Visual Art Match'),
+        content: const Text(
+          'Scans match the card illustration against the on-device database.\n'
+          'Works offline.\n'
+          'Hold the card flat and steady.',
         ),
-        if (_showDebug && _lastDetection != null)
-          Positioned(
-            top: 12,
-            left: 12,
-            child: Container(
-              padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(
-                color: const Color(0xCC000000),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Text(
-                'sharp=${_lastDetection!.sharpness.toStringAsFixed(0)}\n'
-                'luma=${_lastDetection!.meanLuma.toStringAsFixed(1)}\n'
-                'glare=${(_lastDetection!.glareFrac * 100).toStringAsFixed(1)}%\n'
-                'area=${(_lastDetection!.areaFrac * 100).toStringAsFixed(0)}%\n'
-                'detect=${_lastDetection!.detectMs}ms\n'
-                'state=${_scan.state.name}',
-                style: const TextStyle(fontSize: 11, color: Color(0xFFFFFFFF)),
-              ),
-            ),
+        actions: [
+          CupertinoDialogAction(
+            isDefaultAction: true,
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('OK'),
           ),
-      ],
+        ],
+      ),
     );
   }
 
@@ -878,86 +1033,4 @@ class _ScannerScreenState extends State<ScannerScreen>
     await c.setFlashMode(next ? FlashMode.torch : FlashMode.off);
     if (mounted) setState(() => _torchOn = next);
   }
-}
-
-/// Draws the detected quad over the preview. [quad] is normalized
-/// 0..1 in analysis space; mapped here with cover-fit math matching
-/// [PreviewMapping] (CameraPreview uses cover).
-class _QuadPainter extends CustomPainter {
-  final List<NormPoint> quad;
-  final ScanState state;
-  final double progress;
-  final int analysisW;
-  final int analysisH;
-  final int sensorOrientation;
-
-  const _QuadPainter({
-    required this.quad,
-    required this.state,
-    required this.progress,
-    required this.analysisW,
-    required this.analysisH,
-    required this.sensorOrientation,
-  });
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (quad.length != 4) return;
-    final pts = [
-      for (final p in quad)
-        PreviewMapping.previewPointFit(
-          normX: p.x,
-          normY: p.y,
-          analysisW: analysisW > 0
-              ? analysisW
-              : ScannerConfig.kLiveAnalysisWidth,
-          analysisH: analysisH > 0
-              ? analysisH
-              : ScannerConfig.kLiveAnalysisWidth,
-          boxW: size.width,
-          boxH: size.height,
-          cover: true,
-          sensorOrientation: sensorOrientation,
-        ),
-    ];
-    final path = Path()
-      ..moveTo(pts[0].x, pts[0].y)
-      ..lineTo(pts[1].x, pts[1].y)
-      ..lineTo(pts[2].x, pts[2].y)
-      ..lineTo(pts[3].x, pts[3].y)
-      ..close();
-    final color = switch (state) {
-      ScanState.locking => const Color(0xFFFFC107),
-      ScanState.capturing ||
-      ScanState.recognizing ||
-      ScanState.showingResult => const Color(0xFF00C853),
-      _ => const Color(0xFFFFFFFF),
-    };
-    canvas.drawPath(
-      path,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = state == ScanState.locking ? 3.0 : 2.0
-        ..color = color,
-    );
-    if (state == ScanState.locking) {
-      // Progress ring at quad centroid (arc fraction = progress).
-      final cx = pts.fold<double>(0, (s, p) => s + p.x) / 4;
-      final cy = pts.fold<double>(0, (s, p) => s + p.y) / 4;
-      canvas.drawArc(
-        Rect.fromCircle(center: Offset(cx, cy), radius: 22),
-        -1.5708,
-        6.2832 * progress.clamp(0.0, 1.0),
-        false,
-        Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 4
-          ..color = const Color(0xFFFFC107),
-      );
-    }
-  }
-
-  @override
-  bool shouldRepaint(_QuadPainter old) =>
-      old.quad != quad || old.state != state || old.progress != progress;
 }

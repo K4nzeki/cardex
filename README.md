@@ -230,6 +230,10 @@ The Python artwork step measured p50/p95 = 9.4/11.6 ms; the Dart
 real-reference calibration measured p50/p95 = 54/80 ms on the dev
 machine, not a phone.
 
+The scanner UI displays the real local art similarity in the match
+panel and uses only catalog fields for card title, set, number, artist,
+ rarity, and thumbnail; it never fabricates a confidence value.
+
 Long-press the scanner title to enable debug diagnostics. Each scan
 writes `still.jpg`, `rectified.png`, both art crops, `result.json`,
 and a printed `[CardexScan]` summary under

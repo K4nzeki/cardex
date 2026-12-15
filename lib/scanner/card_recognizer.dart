@@ -36,6 +36,9 @@ class ArtRecognitionResult {
     this.ocrRan = false,
     this.parsed,
   });
+
+  double? get topSimilarity =>
+      candidates.isEmpty ? null : candidates.first.similarity;
 }
 
 /// Recognition outcome (JOB 8).
