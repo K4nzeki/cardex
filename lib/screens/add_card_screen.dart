@@ -3,12 +3,21 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import '../core/app_colors.dart';
 import '../core/app_theme.dart';
 import '../core/card_access_policy.dart';
-import '../models/card_model.dart';
 import '../database/database_service.dart';
 import '../models/card_model.dart';
 import '../services/pricing_service.dart';
 import '../widgets/card_face.dart';
 import '../widgets/variant_tile.dart';
+
+/// Extension methods to resolve dynamic colors and styles for the current context brightness.
+extension ResolveColorX on BuildContext {
+  Color rc(Color c) => CupertinoDynamicColor.resolve(c, this);
+}
+
+/// Resolves the color inside a const TextStyle (e.g. AppTheme.title).
+extension ResolveStyleX on TextStyle {
+  TextStyle r(BuildContext context) {
+
 
 ///
 /// Fields:
@@ -249,9 +258,9 @@ class _AddCardScreenState extends State<AddCardScreen> {
         : const [CardVariant.normal];
 
     return CupertinoPageScaffold(
-      backgroundColor: AppTheme.background,
+      backgroundColor: context.rc(AppTheme.sheetBackground),
       navigationBar: CupertinoNavigationBar(
-        backgroundColor: AppTheme.background,
+        backgroundColor: context.rc(AppTheme.sheetBackground),
         border: null,
         leading: CupertinoButton(
           padding: EdgeInsets.zero,
@@ -292,20 +301,19 @@ class _AddCardScreenState extends State<AddCardScreen> {
                   const SizedBox(height: 24),
 
                   // Field 1: Name and Collector Number
-                  const Text(
+                  Text(
                     'Name and collector number',
-                    style: TextStyle(
+                    style: const TextStyle(
                       fontSize: 14,
                       fontWeight: FontWeight.w600,
-                      color: AppTheme.textPrimary,
-                    ),
+                    ).r(context).copyWith(color: context.rc(AppTheme.textPrimary)),
                   ),
                   const SizedBox(height: 8),
                   Container(
                     decoration: BoxDecoration(
-                      color: AppTheme.surface,
+                      color: context.rc(AppTheme.elevatedSurface),
                       borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: AppTheme.separator, width: 1),
+                      border: Border.all(color: context.rc(AppTheme.hairline), width: 1),
                     ),
                     padding: const EdgeInsets.symmetric(
                       horizontal: 14,
@@ -313,10 +321,10 @@ class _AddCardScreenState extends State<AddCardScreen> {
                     ),
                     child: Row(
                       children: [
-                        const Icon(
+                        Icon(
                           CupertinoIcons.search,
                           size: 17,
-                          color: AppTheme.textMuted,
+                          color: context.rc(AppTheme.textMuted),
                         ),
                         const SizedBox(width: 8),
                         Expanded(
@@ -325,14 +333,12 @@ class _AddCardScreenState extends State<AddCardScreen> {
                             decoration: null,
                             placeholder: 'Pokémon name or collector number — e.g. Pikachu 025',
                             placeholderStyle: const TextStyle(
-                              color: AppTheme.textMuted,
                               fontSize: 15,
-                            ),
+                            ).r(context).copyWith(color: context.rc(AppTheme.textMuted)),
                             style: const TextStyle(
-                              color: AppTheme.textPrimary,
                               fontSize: 16,
                               fontWeight: FontWeight.w600,
-                            ),
+                            ).r(context).copyWith(color: context.rc(AppTheme.textPrimary)),
                             autocorrect: false,
                             onChanged: (v) => _lookupCard(v),
                           ),
@@ -399,16 +405,14 @@ class _AddCardScreenState extends State<AddCardScreen> {
                                   style: const TextStyle(
                                     fontSize: 18,
                                     fontWeight: FontWeight.w700,
-                                    color: AppTheme.textPrimary,
-                                  ),
+                                  ).r(context).copyWith(color: context.rc(AppTheme.textPrimary)),
                                 ),
                                 const SizedBox(height: 4),
                                 Text(
                                   '#${card.number} · ${card.setName}',
                                   style: const TextStyle(
                                     fontSize: 13,
-                                    color: AppTheme.textSecondary,
-                                  ),
+                                  ).r(context).copyWith(color: context.rc(AppTheme.textSecondary)),
                                 ),
                                 const SizedBox(height: 6),
                                 Text(
@@ -417,9 +421,10 @@ class _AddCardScreenState extends State<AddCardScreen> {
                                     fontSize: 12,
                                     fontWeight: FontWeight.w600,
                                     color: element.accent,
-                                  ),
+                                  ).r(context),
                                 ),
                               ],
+
                             ),
                           ),
                         ],
@@ -535,13 +540,12 @@ class _AddCardScreenState extends State<AddCardScreen> {
                   // show the real image; locked ones show only the
                   // card back + lock + name (the CardModel/image URL
                   // never enters a locked tile) until confirmed.
-                  const Text(
+                  Text(
                     'Variant',
-                    style: TextStyle(
+                    style: const TextStyle(
                       fontSize: 14,
                       fontWeight: FontWeight.w600,
-                      color: AppTheme.textPrimary,
-                    ),
+                    ).r(context).copyWith(color: context.rc(AppTheme.textPrimary)),
                   ),
                   const SizedBox(height: 8),
                   Wrap(
@@ -574,25 +578,24 @@ class _AddCardScreenState extends State<AddCardScreen> {
                   // Field 3: Quantity stepper (market subtotal is
                   // automatic from the selected variant + quantity;
                   // there is intentionally no manual price editing.)
-                  const Text(
+                  Text(
                     'Quantity',
-                    style: TextStyle(
+                    style: const TextStyle(
                       fontSize: 14,
                       fontWeight: FontWeight.w600,
-                      color: AppTheme.textPrimary,
-                    ),
+                    ).r(context).copyWith(color: context.rc(AppTheme.textPrimary)),
                   ),
                   const SizedBox(height: 4),
-                  const Text('How many copies to add', style: AppTheme.caption),
+                  Text('How many copies to add', style: AppTheme.caption.r(context)),
                   const SizedBox(height: 10),
                   Row(
                     children: [
                       Container(
                         decoration: BoxDecoration(
-                          color: AppTheme.surface,
+                          color: context.rc(AppTheme.elevatedSurface),
                           borderRadius: BorderRadius.circular(12),
                           border: Border.all(
-                            color: AppTheme.separator,
+                            color: context.rc(AppTheme.hairline),
                             width: 1,
                           ),
                         ),
@@ -608,13 +611,13 @@ class _AddCardScreenState extends State<AddCardScreen> {
                                   : null,
                               child: Text(
                                 '–',
-                                style: TextStyle(
+                                style: const TextStyle(
                                   fontSize: 20,
                                   fontWeight: FontWeight.bold,
-                                  color: _quantity > 1
-                                      ? AppTheme.brandIndigo
-                                      : AppTheme.textMuted,
-                                ),
+                                ).copyWith(
+                                    color: _quantity > 1
+                                        ? context.rc(AppTheme.actionBlue)
+                                        : context.rc(AppTheme.textMuted)),
                               ),
                             ),
                             Container(
@@ -626,8 +629,7 @@ class _AddCardScreenState extends State<AddCardScreen> {
                                 style: const TextStyle(
                                   fontSize: 17,
                                   fontWeight: FontWeight.bold,
-                                  color: AppTheme.textPrimary,
-                                ),
+                                ).r(context).copyWith(color: context.rc(AppTheme.textPrimary)),
                               ),
                             ),
                             CupertinoButton(
@@ -636,13 +638,12 @@ class _AddCardScreenState extends State<AddCardScreen> {
                                 vertical: 8,
                               ),
                               onPressed: () => setState(() => _quantity++),
-                              child: const Text(
+                              child: Text(
                                 '+',
-                                style: TextStyle(
+                                style: const TextStyle(
                                   fontSize: 20,
                                   fontWeight: FontWeight.bold,
-                                  color: AppTheme.brandIndigo,
-                                ),
+                                ).copyWith(color: context.rc(AppTheme.actionBlue)),
                               ),
                             ),
                           ],
@@ -661,8 +662,7 @@ class _AddCardScreenState extends State<AddCardScreen> {
                                 fontFamily: '.SF Pro Display',
                                 fontSize: 15,
                                 fontWeight: FontWeight.w800,
-                                color: AppTheme.brandIndigo,
-                              ),
+                              ).copyWith(color: context.rc(AppTheme.actionBlue)),
                             ),
                             if (_priceMetaLine != null) ...[
                               const SizedBox(height: 2),
@@ -670,8 +670,7 @@ class _AddCardScreenState extends State<AddCardScreen> {
                                 _priceMetaLine!,
                                 style: const TextStyle(
                                   fontSize: 11,
-                                  color: AppTheme.textMuted,
-                                ),
+                                ).r(context).copyWith(color: context.rc(AppTheme.textMuted)),
                               ),
                             ],
                           ],
@@ -684,42 +683,36 @@ class _AddCardScreenState extends State<AddCardScreen> {
                   // Info callout note
                   Container(
                     decoration: BoxDecoration(
-                      color: const CupertinoDynamicColor.withBrightness(
-                        color: Color(0xFFF0F4FC),
-                        darkColor: Color(0xFF1E2A3A),
-                      ),
+                      color: context.rc(AppTheme.elevatedSurface),
                       borderRadius: BorderRadius.circular(12),
                       border: Border.all(
-                        color: const CupertinoDynamicColor.withBrightness(
-                          color: Color(0xFFD8E3F8),
-                          darkColor: Color(0xFF2E4A6B),
-                        ),
+                        color: context.rc(AppTheme.hairline),
                         width: 1,
                       ),
                     ),
                     padding: const EdgeInsets.all(12),
-                    child: const Row(
+                    child: Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Icon(
                           CupertinoIcons.info_circle_fill,
                           size: 18,
-                          color: AppTheme.brandIndigo,
+                          color: context.rc(AppTheme.actionBlue),
                         ),
-                        SizedBox(width: 10),
+                        const SizedBox(width: 10),
                         Expanded(
                           child: Text(
                             'Copies with the same variant are grouped together in your collection.',
-                            style: TextStyle(
+                            style: const TextStyle(
                               fontSize: 13,
-                              color: AppTheme.textSecondary,
                               height: 1.3,
-                            ),
+                            ).r(context).copyWith(color: context.rc(AppTheme.textSecondary)),
                           ),
                         ),
                       ],
                     ),
                   ),
+
                 ],
               ),
             ),
@@ -730,8 +723,8 @@ class _AddCardScreenState extends State<AddCardScreen> {
               child: SizedBox(
                 width: double.infinity,
                 child: CupertinoButton(
-                  color: AppTheme.brandIndigo,
-                  borderRadius: BorderRadius.circular(14),
+                  color: context.rc(AppTheme.actionBlue),
+                  borderRadius: BorderRadius.circular(15),
                   padding: const EdgeInsets.symmetric(vertical: 15),
                   onPressed: _matchedCard != null ? _saveCard : null,
                   child: const Row(
