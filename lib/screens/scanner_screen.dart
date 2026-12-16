@@ -30,6 +30,7 @@ import '../scanner/fingerprint_index.dart';
 import '../scanner/scan_controller.dart';
 import '../scanner/scanner_config.dart';
 import '../scanner/scan_diagnostics.dart';
+import '../scanner/scan_save_guard.dart';
 import '../scanner/scanner_worker.dart';
 import '../database/database_service.dart';
 import '../services/pricing_service.dart';
@@ -57,6 +58,11 @@ class _ScannerScreenState extends State<ScannerScreen>
   FingerprintIndex? _index;
   ArtIndex? _artIndex;
   TextRecognizer? _textRecognizer;
+
+  final ScanSaveGuard _saveGuard = ScanSaveGuard();
+  String? _toastText;
+  bool _toastIsError = false;
+  Timer? _toastTimer;
 
   List<NormPoint>? _smoothedQuad;
   int _analysisW = 0;
@@ -92,6 +98,7 @@ class _ScannerScreenState extends State<ScannerScreen>
     _controller?.dispose();
     _worker?.dispose();
     _textRecognizer?.close();
+    _toastTimer?.cancel();
     super.dispose();
   }
 
@@ -596,18 +603,21 @@ class _ScannerScreenState extends State<ScannerScreen>
   }
 
   Future<void> _loadPanelPrice(CardModel card) async {
+    final requestedId = card.id;
     try {
-      final price = await PricingService.instance.fetchPriceForCard(
-        card,
-        CardVariant.defaultFor(card),
-      );
-      if (!mounted) return;
+      final price = await PricingService.instance
+          .fetchPriceForCard(
+            card,
+            CardVariant.defaultFor(card),
+          )
+          .timeout(const Duration(seconds: 8));
+      if (!mounted || _activeArtResult?.result.best?.id != requestedId) return;
       setState(() {
         _panelMarketUsd = price?.usd;
         _panelPriceLoading = false;
       });
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted || _activeArtResult?.result.best?.id != requestedId) return;
       setState(() {
         _panelMarketUsd = null;
         _panelPriceLoading = false;
@@ -615,31 +625,60 @@ class _ScannerScreenState extends State<ScannerScreen>
     }
   }
 
+  void _showToast(
+    String message, {
+    bool isError = false,
+    Duration duration = const Duration(milliseconds: 1500),
+  }) {
+    _toastTimer?.cancel();
+    setState(() {
+      _toastText = message;
+      _toastIsError = isError;
+    });
+    _toastTimer = Timer(duration, () {
+      if (mounted) {
+        setState(() {
+          _toastText = null;
+        });
+      }
+    });
+  }
+
   /// Scan Next = save first, then advance. Guarded against rapid
   /// double-taps so a card can never be saved twice from one scan.
   Future<void> _scanNext() async {
-    if (_scanNextSaving || _scanNextSaved) return;
     final card = _activeArtResult?.result.best;
     if (card == null) {
       await _dismissResult();
       return;
     }
     setState(() => _scanNextSaving = true);
-    try {
-      await DatabaseService.instance.addCopies(
-        card.id,
-        CardVariant.defaultFor(card),
-        1,
+    final outcome = await _saveGuard.run(() => DatabaseService.instance.addCopies(
+          card.id,
+          CardVariant.defaultFor(card),
+          1,
+        ));
+    if (!mounted) return;
+    if (outcome == ScanSaveOutcome.ignored) {
+      return;
+    } else if (outcome == ScanSaveOutcome.failed) {
+      setState(() => _scanNextSaving = false);
+      _showToast(
+        "Couldn't save — tap Scan next to retry",
+        isError: true,
+        duration: const Duration(seconds: 3),
       );
-      if (!mounted) return;
+    } else if (outcome == ScanSaveOutcome.saved) {
       setState(() {
         _scanNextSaving = false;
         _scanNextSaved = true;
       });
+      _showToast(
+        'Saved · ${card.displayName}',
+        isError: false,
+        duration: const Duration(milliseconds: 1500),
+      );
       await _dismissResult();
-    } catch (_) {
-      if (!mounted) return;
-      setState(() => _scanNextSaving = false);
     }
   }
 
@@ -734,7 +773,7 @@ class _ScannerScreenState extends State<ScannerScreen>
                         card: result.best!,
                         variant: CardVariant.defaultFor(result.best!),
                         foilIntensity: 0,
-                        offlineOnly: true,
+                        offlineOnly: false,
                       ),
                     ),
                   ),
@@ -797,7 +836,7 @@ class _ScannerScreenState extends State<ScannerScreen>
                           card: card,
                           variant: CardVariant.defaultFor(card),
                           foilIntensity: 0,
-                          offlineOnly: true,
+                          offlineOnly: false,
                         ),
                       ),
                     ),
@@ -819,8 +858,11 @@ class _ScannerScreenState extends State<ScannerScreen>
                 ),
               ),
           CupertinoActionSheetAction(
-            onPressed: () => Navigator.of(sheetContext).pop(),
-            child: const Text('Scan next'),
+            onPressed: () {
+              Navigator.of(sheetContext).pop();
+              _scan.onEvent(const ScanAgainRequested());
+            },
+            child: const Text('Scan again'),
           ),
         ],
         cancelButton: CupertinoActionSheetAction(
@@ -974,16 +1016,56 @@ class _ScannerScreenState extends State<ScannerScreen>
                 ),
               ),
             ),
-            const Positioned(
-              top: 12,
-              left: 12,
-              right: 12,
-              child: Center(child: ScannerModePill()),
-            ),
+            // Header: Top left dot + title, Right close button.
             Positioned(
-              top: 60,
-              left: 12,
-              right: 12,
+              top: MediaQuery.of(context).padding.top + 8,
+              left: 16,
+              right: 16,
+              child: Row(
+                children: [
+                  Container(
+                    width: 8,
+                    height: 8,
+                    decoration: const BoxDecoration(
+                      color: Color(0xFF34C759),
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  const Text(
+                    'ART RECOGNITION SCANNER',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xCCFFFFFF),
+                      letterSpacing: 0.8,
+                    ),
+                  ),
+                  const Spacer(),
+                  CupertinoButton(
+                    padding: EdgeInsets.zero,
+                    onPressed: () => Navigator.of(context).pop(),
+                    child: Container(
+                      padding: const EdgeInsets.all(6),
+                      decoration: BoxDecoration(
+                        color: const Color(0x26FFFFFF),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: const Icon(
+                        CupertinoIcons.xmark,
+                        size: 16,
+                        color: Color(0xFFFFFFFF),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            // Status Badge
+            Positioned(
+              top: MediaQuery.of(context).padding.top + 50,
+              left: 16,
+              right: 16,
               child: Center(
                 child: ScannerStatusBadge(
                   text: _statusText,
@@ -1000,19 +1082,70 @@ class _ScannerScreenState extends State<ScannerScreen>
                 ),
               ),
             if (_flashGreen) Container(color: const Color(0x6600C853)),
+            if (_toastText != null)
+              Positioned(
+                top: MediaQuery.of(context).padding.top + 90,
+                left: 16,
+                right: 16,
+                child: IgnorePointer(
+                  child: Center(
+                    child: ScannerToast(
+                      text: _toastText!,
+                      isError: _toastIsError,
+                    ),
+                  ),
+                ),
+              ),
+            // Bottom Capture Block
             Positioned(
-              right: 16,
-              bottom: 20,
-              child: ScannerCaptureButton(
-                onPressed:
-                    (_scan.state == ScanState.searching ||
-                            _scan.state == ScanState.locking) &&
-                        !_capturing &&
-                        !_initializing
-                    ? () => unawaited(_captureStill(_lastDetection))
-                    : null,
+              left: 20,
+              right: 20,
+              bottom: MediaQuery.of(context).padding.bottom + 20,
+              child: AnimatedOpacity(
+                opacity: resultCard != null ? 0 : 1,
+                duration: const Duration(milliseconds: 250),
+                child: Column(
+                  children: [
+                    SizedBox(
+                      width: double.infinity,
+                      child: CupertinoButton(
+                        color: const Color(0xFF0A84FF),
+                        borderRadius: BorderRadius.circular(16),
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                        onPressed:
+                            (_scan.state == ScanState.searching ||
+                                    _scan.state == ScanState.locking) &&
+                                !_capturing &&
+                                !_initializing
+                                ? () => unawaited(_captureStill(_lastDetection))
+                                : null,
+                        child: const Text(
+                          'Capture & Identify Card',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w600,
+                            color: Color(0xFFFFFFFF),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    CupertinoButton(
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      onPressed: () => Navigator.of(context).pop(),
+                      child: const Text(
+                        'Cancel',
+                        style: TextStyle(
+                          fontSize: 14,
+                          color: Color(0x99FFFFFF),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
+            // Debug Overlay
             if (_showDebug && _lastDetection != null)
               Positioned(
                 top: 112,
@@ -1037,6 +1170,7 @@ class _ScannerScreenState extends State<ScannerScreen>
                   ),
                 ),
               ),
+            // Result Panel
             if (resultCard != null)
               Positioned.fill(
                 child: IgnorePointer(
@@ -1059,6 +1193,7 @@ class _ScannerScreenState extends State<ScannerScreen>
                           confidence: activeResult!.result.confidence,
                           similarity: activeResult.topSimilarity,
                           onAdd: () {
+                            if (_saveGuard.inFlight) return;
                             unawaited(_dismissResult());
                             Navigator.of(context).push(
                               CupertinoPageRoute<void>(
@@ -1077,6 +1212,9 @@ class _ScannerScreenState extends State<ScannerScreen>
                               : Image.memory(
                                   _capturedRectifiedBytes!,
                                   fit: BoxFit.cover,
+                                  gaplessPlayback: true,
+                                  errorBuilder: (_, error, stackTrace) =>
+                                      const SizedBox.shrink(),
                                 ),
                         ),
                       ),

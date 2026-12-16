@@ -37,6 +37,28 @@ abstract final class AppTheme {
   );
   static const Color brandIndigoText = Color(0xFF4138C2);
 
+  // New Design System tokens
+  static const Color actionBlue = CupertinoDynamicColor.withBrightness(
+    color: Color(0xFF007AFF),
+    darkColor: Color(0xFF0A84FF),
+  );
+  static const Color sheetBackground = CupertinoDynamicColor.withBrightness(
+    color: Color(0xFFF2F2F7),
+    darkColor: Color(0xFF000000),
+  );
+  static const Color elevatedSurface = CupertinoDynamicColor.withBrightness(
+    color: Color(0xFFFFFFFF),
+    darkColor: Color(0xFF2C2C2E),
+  );
+  static const Color hairline = CupertinoDynamicColor.withBrightness(
+    color: Color(0x243C3C43),
+    darkColor: Color(0x61545458),
+  );
+  static const Color successGreen = CupertinoDynamicColor.withBrightness(
+    color: Color(0xFF34C759),
+    darkColor: Color(0xFF30D158),
+  );
+
   // Typography colors — resolved from the Cupertino system palette so
   // text stays readable in both brightnesses.
   static const Color textPrimary = CupertinoColors.label;

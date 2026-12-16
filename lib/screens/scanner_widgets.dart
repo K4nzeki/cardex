@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:opencv_dart/opencv_dart.dart' as cv;
 
+import '../core/app_colors.dart';
 import '../core/app_theme.dart';
 import '../models/card_model.dart';
 import '../scanner/art_cropper.dart';
@@ -171,6 +172,63 @@ class ScannerArtworkCallout extends StatelessWidget {
   }
 }
 
+class ScannerToast extends StatelessWidget {
+  final String text;
+  final bool isError;
+
+  const ScannerToast({
+    super.key,
+    required this.text,
+    this.isError = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+      decoration: BoxDecoration(
+        color: AppTheme.surface.withValues(alpha: 0.94),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(
+          color: isError ? const Color(0xFFE53935) : AppTheme.separator,
+          width: 0.5,
+        ),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x33000000),
+            blurRadius: 8,
+            offset: Offset(0, 2),
+          ),
+        ],
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            isError
+                ? CupertinoIcons.exclamationmark_circle_fill
+                : CupertinoIcons.check_mark_circled_solid,
+            size: 16,
+            color: isError ? const Color(0xFFE53935) : _green,
+          ),
+          const SizedBox(width: 6),
+          Flexible(
+            child: Text(
+              text,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: AppTheme.caption.copyWith(
+                color: AppTheme.textPrimary,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class ScannerMatchPanel extends StatelessWidget {
   final CardModel card;
   final ScanConfidence confidence;
@@ -221,6 +279,36 @@ class ScannerMatchPanel extends StatelessWidget {
         ? 'Market value: not available'
         : 'Market value: \$${marketUsd!.toStringAsFixed(2)}';
 
+    Widget buildImageColumn(Widget image, String label) {
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SizedBox(
+            width: 96,
+            child: AspectRatio(
+              aspectRatio: 0.716,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(8),
+                child: image,
+              ),
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            label,
+            style: AppTheme.caption,
+          ),
+        ],
+      );
+    }
+
+    final matchedCardWidget = CardFace(
+      card: card,
+      variant: CardVariant.defaultFor(card),
+      foilIntensity: 0,
+      offlineOnly: false,
+    );
+
     return GestureDetector(
       onVerticalDragEnd: (details) {
         if (!saving &&
@@ -231,8 +319,8 @@ class ScannerMatchPanel extends StatelessWidget {
       },
       child: Container(
         decoration: BoxDecoration(
-          color: AppTheme.surface,
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+          color: context.rc(AppTheme.surface),
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
           boxShadow: const [
             BoxShadow(
               color: Color(0x40000000),
@@ -244,197 +332,180 @@ class ScannerMatchPanel extends StatelessWidget {
         child: SafeArea(
           top: false,
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+            padding: const EdgeInsets.fromLTRB(20, 10, 20, 16),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Center(
                   child: Container(
-                    width: 38,
+                    width: 36,
                     height: 4,
                     decoration: BoxDecoration(
-                      color: AppTheme.separator,
+                      color: context.rc(AppTheme.hairline),
                       borderRadius: BorderRadius.circular(999),
                     ),
                   ),
                 ),
                 const SizedBox(height: 12),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    SizedBox(
-                      width: 64,
-                      child: AspectRatio(
-                        aspectRatio: 0.68,
-                        child: CardFace(
-                          card: card,
-                          variant: CardVariant.defaultFor(card),
-                          foilIntensity: 0,
-                          offlineOnly: false,
-                        ),
+                const Text(
+                  'MATCH FOUND:',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: CupertinoColors.secondaryLabel,
+                    letterSpacing: 0.9,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  card.displayName,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTheme.title.r(context).copyWith(fontSize: 20, fontWeight: FontWeight.bold),
+                ),
+                if (subtitle.isNotEmpty) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    subtitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppTheme.subhead.r(context),
+                  ),
+                ],
+                if (metaParts.isNotEmpty) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    metaParts.join(' · '),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppTheme.caption.r(context),
+                  ),
+                ],
+                const SizedBox(height: 4),
+                Text(
+                  marketLine,
+                  style: AppTheme.priceStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.bold,
+                    color: context.rc(AppTheme.actionBlue),
+                  ),
+                ),
+                if (percentage != null) ...[
+                  const SizedBox(height: 6),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 4,
                       ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                      decoration: BoxDecoration(
+                        color: medium
+                            ? CupertinoDynamicColor.resolve(const CupertinoDynamicColor.withBrightness(color: Color(0xFFFFF3C4), darkColor: Color(0xFF3A2E0A)), context)
+                            : CupertinoDynamicColor.resolve(const CupertinoDynamicColor.withBrightness(color: Color(0xFFE2F6EA), darkColor: Color(0xFF133822)), context),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
                         children: [
-                          const Text(
-                            'MATCH FOUND:',
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w800,
-                              color: _green,
-                              letterSpacing: 0.7,
-                            ),
+                          Icon(
+                            CupertinoIcons.check_mark_circled_solid,
+                            size: 14,
+                            color: medium ? _amber : context.rc(AppTheme.successGreen),
                           ),
-                          const SizedBox(height: 2),
-                          Text(
-                            card.displayName,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: AppTheme.title.copyWith(fontSize: 18),
-                          ),
-                          if (subtitle.isNotEmpty) ...[
-                            const SizedBox(height: 3),
-                            Text(
-                              subtitle,
-                              maxLines: 2,
+                          const SizedBox(width: 5),
+                          Flexible(
+                            child: Text(
+                              medium
+                                  ? 'Art Match: $percentage% (Check)'
+                                  : 'Art Match: $percentage% (Visual Signature)',
                               overflow: TextOverflow.ellipsis,
-                              style: AppTheme.subhead,
-                            ),
-                          ],
-                          if (metaParts.isNotEmpty) ...[
-                            const SizedBox(height: 4),
-                            Text(
-                              metaParts.join(' · '),
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: AppTheme.caption,
-                            ),
-                          ],
-                          const SizedBox(height: 4),
-                          Text(
-                            marketLine,
-                            style: AppTheme.caption.copyWith(
-                              fontWeight: FontWeight.w700,
-                              color: AppTheme.textPrimary,
-                            ),
-                          ),
-                          if (capturedPhoto != null) ...[
-                            const SizedBox(height: 8),
-                            Row(
-                              children: [
-                                SizedBox(
-                                  width: 44,
-                                  child: AspectRatio(
-                                    aspectRatio: 0.716,
-                                    child: ClipRRect(
-                                      borderRadius: BorderRadius.circular(6),
-                                      child: capturedPhoto,
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                const Expanded(
-                                  child: Text(
-                                    'Your scan',
-                                    style: AppTheme.caption,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ],
-                          if (percentage != null) ...[
-                            const SizedBox(height: 7),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 9,
-                                vertical: 5,
-                              ),
-                              decoration: BoxDecoration(
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
                                 color: medium
-                                    ? const Color(0xFFFFF3C4)
-                                    : const Color(0xFFE2F6EA),
-                                borderRadius: BorderRadius.circular(999),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(
-                                    CupertinoIcons.check_mark_circled_solid,
-                                    size: 15,
-                                    color: medium ? _amber : _green,
-                                  ),
-                                  const SizedBox(width: 5),
-                                  Text(
-                                    medium
-                                        ? 'Art Match: $percentage% (Check)'
-                                        : 'Art Match: $percentage% (Visual Signature)',
-                                    style: TextStyle(
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w700,
-                                      color: medium
-                                          ? const Color(0xFF7A5700)
-                                          : const Color(0xFF125E39),
-                                    ),
-                                  ),
-                                ],
+                                    ? const Color(0xFF7A5700)
+                                    : context.rc(AppTheme.successGreen),
                               ),
                             ),
-                          ],
+                          ),
                         ],
                       ),
                     ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                Container(
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: AppTheme.brandIndigoMuted,
-                    borderRadius: BorderRadius.circular(12),
                   ),
-                  child: const Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                ],
+                const SizedBox(height: 12),
+                if (capturedPhoto != null)
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      buildImageColumn(capturedPhoto!, 'Your scan'),
+                      const SizedBox(width: 20),
+                      buildImageColumn(matchedCardWidget, 'Matched'),
+                    ],
+                  )
+                else
+                  Center(
+                    child: buildImageColumn(matchedCardWidget, 'Matched'),
+                  ),
+                const SizedBox(height: 10),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: context.rc(AppTheme.elevatedSurface),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Row(
                     children: [
                       Icon(
                         CupertinoIcons.info_circle_fill,
-                        size: 17,
-                        color: AppTheme.brandIndigo,
+                        size: 15,
+                        color: context.rc(AppTheme.actionBlue),
                       ),
-                      SizedBox(width: 8),
+                      const SizedBox(width: 6),
                       Expanded(
                         child: Text(
                           'Searching database by illustration & visual features, ignoring text/names.',
-                          style: AppTheme.caption,
+                          style: AppTheme.caption.r(context),
                         ),
                       ),
                     ],
                   ),
                 ),
-                const SizedBox(height: 10),
+                const SizedBox(height: 12),
                 Row(
                   children: [
                     Expanded(
-                      child: CupertinoButton.filled(
-                        padding: const EdgeInsets.symmetric(vertical: 10),
+                      child: CupertinoButton(
+                        color: context.rc(AppTheme.actionBlue),
+                        borderRadius: BorderRadius.circular(15),
+                        padding: const EdgeInsets.symmetric(vertical: 12),
                         onPressed: saving ? null : onAdd,
-                        child: const Text('Add to collection'),
+                        child: const Text(
+                          'Add to collection',
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
+                            color: Color(0xFFFFFFFF),
+                          ),
+                        ),
                       ),
                     ),
-                    const SizedBox(width: 10),
+                    const SizedBox(width: 12),
                     Expanded(
                       child: CupertinoButton(
-                        padding: const EdgeInsets.symmetric(vertical: 10),
+                        color: context.rc(AppTheme.elevatedSurface),
+                        borderRadius: BorderRadius.circular(15),
+                        padding: const EdgeInsets.symmetric(vertical: 12),
                         onPressed: saving ? null : onScanNext,
                         child: Text(
-                          saving
-                              ? 'Saving…'
-                              : saved
-                              ? 'Saved'
-                              : 'Scan next',
+                          saving ? 'Saving…' : 'Scan next',
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
+                            color: context.rc(AppTheme.textPrimary),
+                          ),
                         ),
                       ),
                     ),

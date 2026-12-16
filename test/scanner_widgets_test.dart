@@ -178,6 +178,26 @@ void main() {
     expect(find.text('Market value: \$12.50'), findsOneWidget);
     expect(find.byKey(const Key('captured-scan')), findsOneWidget);
     expect(find.text('Your scan'), findsOneWidget);
+    expect(find.text('Matched'), findsOneWidget);
+  });
+
+  testWidgets('match panel omits Your scan label when capturedPhoto is null', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _app(
+        ScannerMatchPanel(
+          card: _card(),
+          confidence: ScanConfidence.high,
+          similarity: 0.98,
+          capturedPhoto: null,
+          onAdd: () {},
+          onScanNext: () {},
+        ),
+      ),
+    );
+    expect(find.text('Your scan'), findsNothing);
+    expect(find.text('Matched'), findsOneWidget);
   });
 
   testWidgets('match panel handles loading and missing market value', (
@@ -196,6 +216,10 @@ void main() {
       ),
     );
     expect(find.text('Market value: loading…'), findsOneWidget);
+    final loadingButtons = tester
+        .widgetList<CupertinoButton>(find.byType(CupertinoButton))
+        .toList();
+    expect(loadingButtons.every((button) => button.onPressed != null), isTrue);
 
     await tester.pumpWidget(
       _app(
@@ -203,6 +227,8 @@ void main() {
           card: _card(),
           confidence: ScanConfidence.high,
           similarity: 0.98,
+          priceLoading: false,
+          marketUsd: null,
           onAdd: () {},
           onScanNext: () {},
         ),
@@ -229,6 +255,49 @@ void main() {
         .widgetList<CupertinoButton>(find.byType(CupertinoButton))
         .toList();
     expect(buttons.every((button) => button.onPressed == null), isTrue);
+  });
+
+  testWidgets('match panel does not overflow at 360x640', (tester) async {
+    tester.view.physicalSize = const Size(360, 640);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      _app(
+        ScannerMatchPanel(
+          card: _card(),
+          confidence: ScanConfidence.high,
+          similarity: 0.98,
+          marketUsd: 12.5,
+          capturedPhoto: const SizedBox.shrink(),
+          onAdd: () {},
+          onScanNext: () {},
+        ),
+      ),
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('scanner toast shows success and error text', (tester) async {
+    await tester.pumpWidget(
+      _app(
+        const ScannerToast(
+          text: 'Saved · Greedent',
+          isError: false,
+        ),
+      ),
+    );
+    expect(find.text('Saved · Greedent'), findsOneWidget);
+
+    await tester.pumpWidget(
+      _app(
+        const ScannerToast(
+          text: "Couldn't save — tap Scan next to retry",
+          isError: true,
+        ),
+      ),
+    );
+    expect(find.text("Couldn't save — tap Scan next to retry"), findsOneWidget);
   });
 }
 
