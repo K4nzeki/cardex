@@ -11,6 +11,6 @@ if ! command -v flutter >/dev/null 2>&1; then
     fi
   done
 fi
-
+flutter clean
 flutter pub upgrade
 flutter pub upgrade --major-versions

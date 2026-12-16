@@ -12,6 +12,7 @@ if ! command -v flutter >/dev/null 2>&1; then
   done
 fi
 
+flutter clean
 flutter pub get
 flutter analyze
 flutter test
