@@ -31,6 +31,8 @@ import '../scanner/scan_controller.dart';
 import '../scanner/scanner_config.dart';
 import '../scanner/scan_diagnostics.dart';
 import '../scanner/scanner_worker.dart';
+import '../database/database_service.dart';
+import '../services/pricing_service.dart';
 import '../widgets/card_face.dart';
 import 'add_card_screen.dart';
 import 'scanner_widgets.dart';
@@ -71,6 +73,11 @@ class _ScannerScreenState extends State<ScannerScreen>
   String? _hint;
   ArtRecognitionResult? _activeArtResult;
   bool _showMatchPanel = false;
+  double? _panelMarketUsd;
+  bool _panelPriceLoading = false;
+  bool _scanNextSaving = false;
+  bool _scanNextSaved = false;
+  Uint8List? _capturedRectifiedBytes;
 
   @override
   void initState() {
@@ -392,7 +399,12 @@ class _ScannerScreenState extends State<ScannerScreen>
         setState(() {
           _activeArtResult = artResult;
           _showMatchPanel = true;
+          _scanNextSaving = false;
+          _scanNextSaved = false;
+          _panelMarketUsd = null;
+          _panelPriceLoading = true;
         });
+        unawaited(_loadPanelPrice(result.best!));
         return;
       }
       await _showResultSheet(result);
@@ -494,6 +506,14 @@ class _ScannerScreenState extends State<ScannerScreen>
       return null;
     }
 
+    // Captured-photo thumbnail for post-scan verification (display only).
+    try {
+      final (_, bytes) = cv.imencode('.jpg', artRectified);
+      _capturedRectifiedBytes = Uint8List.fromList(bytes);
+    } catch (_) {
+      _capturedRectifiedBytes = null;
+    }
+
     final recognizer = CardRecognizer(index);
     final artResult = await recognizer.recognizeArtwork(
       rectifiedBgr: artRectified,
@@ -575,11 +595,64 @@ class _ScannerScreenState extends State<ScannerScreen>
     return artResult;
   }
 
+  Future<void> _loadPanelPrice(CardModel card) async {
+    try {
+      final price = await PricingService.instance.fetchPriceForCard(
+        card,
+        CardVariant.defaultFor(card),
+      );
+      if (!mounted) return;
+      setState(() {
+        _panelMarketUsd = price?.usd;
+        _panelPriceLoading = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _panelMarketUsd = null;
+        _panelPriceLoading = false;
+      });
+    }
+  }
+
+  /// Scan Next = save first, then advance. Guarded against rapid
+  /// double-taps so a card can never be saved twice from one scan.
+  Future<void> _scanNext() async {
+    if (_scanNextSaving || _scanNextSaved) return;
+    final card = _activeArtResult?.result.best;
+    if (card == null) {
+      await _dismissResult();
+      return;
+    }
+    setState(() => _scanNextSaving = true);
+    try {
+      await DatabaseService.instance.addCopies(
+        card.id,
+        CardVariant.defaultFor(card),
+        1,
+      );
+      if (!mounted) return;
+      setState(() {
+        _scanNextSaving = false;
+        _scanNextSaved = true;
+      });
+      await _dismissResult();
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _scanNextSaving = false);
+    }
+  }
+
   Future<void> _dismissResult() async {
     if (mounted) {
       setState(() {
         _showMatchPanel = false;
         _activeArtResult = null;
+        _panelMarketUsd = null;
+        _panelPriceLoading = false;
+        _scanNextSaving = false;
+        _scanNextSaved = false;
+        _capturedRectifiedBytes = null;
       });
     }
     _scan.onEvent(const ResultDismissed());
@@ -994,7 +1067,17 @@ class _ScannerScreenState extends State<ScannerScreen>
                               ),
                             );
                           },
-                          onDismiss: () => unawaited(_dismissResult()),
+                          onScanNext: () => unawaited(_scanNext()),
+                          saving: _scanNextSaving,
+                          saved: _scanNextSaved,
+                          marketUsd: _panelMarketUsd,
+                          priceLoading: _panelPriceLoading,
+                          capturedPhoto: _capturedRectifiedBytes == null
+                              ? null
+                              : Image.memory(
+                                  _capturedRectifiedBytes!,
+                                  fit: BoxFit.cover,
+                                ),
                         ),
                       ),
                     ),

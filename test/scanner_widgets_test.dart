@@ -105,7 +105,7 @@ void main() {
           confidence: ScanConfidence.high,
           similarity: 0.98,
           onAdd: () {},
-          onDismiss: () {},
+          onScanNext: () {},
         ),
       ),
     );
@@ -136,7 +136,7 @@ void main() {
           confidence: ScanConfidence.high,
           similarity: 0.98,
           onAdd: () {},
-          onDismiss: () {},
+          onScanNext: () {},
         ),
       ),
     );
@@ -152,11 +152,83 @@ void main() {
           confidence: ScanConfidence.high,
           similarity: null,
           onAdd: () {},
-          onDismiss: () {},
+          onScanNext: () {},
         ),
       ),
     );
     expect(find.textContaining('Art Match:'), findsNothing);
+  });
+
+  testWidgets('match panel shows market value and captured scan', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _app(
+        ScannerMatchPanel(
+          card: _card(),
+          confidence: ScanConfidence.high,
+          similarity: 0.98,
+          marketUsd: 12.5,
+          capturedPhoto: const SizedBox.shrink(key: Key('captured-scan')),
+          onAdd: () {},
+          onScanNext: () {},
+        ),
+      ),
+    );
+    expect(find.text('Market value: \$12.50'), findsOneWidget);
+    expect(find.byKey(const Key('captured-scan')), findsOneWidget);
+    expect(find.text('Your scan'), findsOneWidget);
+  });
+
+  testWidgets('match panel handles loading and missing market value', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _app(
+        ScannerMatchPanel(
+          card: _card(),
+          confidence: ScanConfidence.high,
+          similarity: 0.98,
+          priceLoading: true,
+          onAdd: () {},
+          onScanNext: () {},
+        ),
+      ),
+    );
+    expect(find.text('Market value: loading…'), findsOneWidget);
+
+    await tester.pumpWidget(
+      _app(
+        ScannerMatchPanel(
+          card: _card(),
+          confidence: ScanConfidence.high,
+          similarity: 0.98,
+          onAdd: () {},
+          onScanNext: () {},
+        ),
+      ),
+    );
+    expect(find.text('Market value: not available'), findsOneWidget);
+  });
+
+  testWidgets('match panel disables actions while saving', (tester) async {
+    await tester.pumpWidget(
+      _app(
+        ScannerMatchPanel(
+          card: _card(),
+          confidence: ScanConfidence.high,
+          similarity: 0.98,
+          saving: true,
+          onAdd: () {},
+          onScanNext: () {},
+        ),
+      ),
+    );
+    expect(find.text('Saving…'), findsOneWidget);
+    final buttons = tester
+        .widgetList<CupertinoButton>(find.byType(CupertinoButton))
+        .toList();
+    expect(buttons.every((button) => button.onPressed == null), isTrue);
   });
 }
 

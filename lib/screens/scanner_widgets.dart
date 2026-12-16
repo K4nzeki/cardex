@@ -176,7 +176,12 @@ class ScannerMatchPanel extends StatelessWidget {
   final ScanConfidence confidence;
   final double? similarity;
   final VoidCallback onAdd;
-  final VoidCallback onDismiss;
+  final VoidCallback onScanNext;
+  final bool saving;
+  final bool saved;
+  final double? marketUsd;
+  final bool priceLoading;
+  final Widget? capturedPhoto;
 
   const ScannerMatchPanel({
     super.key,
@@ -184,7 +189,12 @@ class ScannerMatchPanel extends StatelessWidget {
     required this.confidence,
     required this.similarity,
     required this.onAdd,
-    required this.onDismiss,
+    required this.onScanNext,
+    this.saving = false,
+    this.saved = false,
+    this.marketUsd,
+    this.priceLoading = false,
+    this.capturedPhoto,
   });
 
   @override
@@ -205,10 +215,18 @@ class ScannerMatchPanel extends StatelessWidget {
         : (similarity!.clamp(0.0, 1.0) * 100).round();
     final medium = confidence == ScanConfidence.medium;
 
+    final marketLine = priceLoading
+        ? 'Market value: loading…'
+        : marketUsd == null
+        ? 'Market value: not available'
+        : 'Market value: \$${marketUsd!.toStringAsFixed(2)}';
+
     return GestureDetector(
       onVerticalDragEnd: (details) {
-        if (details.primaryVelocity != null && details.primaryVelocity! > 280) {
-          onDismiss();
+        if (!saving &&
+            details.primaryVelocity != null &&
+            details.primaryVelocity! > 280) {
+          onScanNext();
         }
       },
       child: Container(
@@ -253,7 +271,7 @@ class ScannerMatchPanel extends StatelessWidget {
                           card: card,
                           variant: CardVariant.defaultFor(card),
                           foilIntensity: 0,
-                          offlineOnly: true,
+                          offlineOnly: false,
                         ),
                       ),
                     ),
@@ -294,6 +312,38 @@ class ScannerMatchPanel extends StatelessWidget {
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
                               style: AppTheme.caption,
+                            ),
+                          ],
+                          const SizedBox(height: 4),
+                          Text(
+                            marketLine,
+                            style: AppTheme.caption.copyWith(
+                              fontWeight: FontWeight.w700,
+                              color: AppTheme.textPrimary,
+                            ),
+                          ),
+                          if (capturedPhoto != null) ...[
+                            const SizedBox(height: 8),
+                            Row(
+                              children: [
+                                SizedBox(
+                                  width: 44,
+                                  child: AspectRatio(
+                                    aspectRatio: 0.716,
+                                    child: ClipRRect(
+                                      borderRadius: BorderRadius.circular(6),
+                                      child: capturedPhoto,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                const Expanded(
+                                  child: Text(
+                                    'Your scan',
+                                    style: AppTheme.caption,
+                                  ),
+                                ),
+                              ],
                             ),
                           ],
                           if (percentage != null) ...[
@@ -370,7 +420,7 @@ class ScannerMatchPanel extends StatelessWidget {
                     Expanded(
                       child: CupertinoButton.filled(
                         padding: const EdgeInsets.symmetric(vertical: 10),
-                        onPressed: onAdd,
+                        onPressed: saving ? null : onAdd,
                         child: const Text('Add to collection'),
                       ),
                     ),
@@ -378,8 +428,14 @@ class ScannerMatchPanel extends StatelessWidget {
                     Expanded(
                       child: CupertinoButton(
                         padding: const EdgeInsets.symmetric(vertical: 10),
-                        onPressed: onDismiss,
-                        child: const Text('Scan next'),
+                        onPressed: saving ? null : onScanNext,
+                        child: Text(
+                          saving
+                              ? 'Saving…'
+                              : saved
+                              ? 'Saved'
+                              : 'Scan next',
+                        ),
                       ),
                     ),
                   ],
