@@ -1,7 +1,9 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 
+import '../core/app_colors.dart';
 import '../core/app_theme.dart';
 import '../core/card_access_policy.dart';
+import '../models/card_model.dart';
 import '../database/database_service.dart';
 import '../models/card_model.dart';
 import '../services/pricing_service.dart';
