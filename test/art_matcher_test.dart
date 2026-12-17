@@ -15,6 +15,31 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:opencv_dart/opencv_dart.dart' as cv;
 
 void main() {
+  test('card rarity and era map to the shared art crop layouts', () {
+    final cases = {
+      'standard': ('Common', '2024-01-01', ArtLayout.standard),
+      'V': ('Rare V', '2020-01-01', ArtLayout.fullArt),
+      'VMAX': ('Rare VMAX', '2020-01-01', ArtLayout.fullArt),
+      'VSTAR': ('Rare VSTAR', '2022-01-01', ArtLayout.fullArt),
+      'full-art Trainer': (
+        'Ultra Rare',
+        '2024-01-01',
+        ArtLayout.fullArt,
+      ),
+      'Trainer': ('Common', '2024-01-01', ArtLayout.standard),
+      'Energy': ('Common', '2024-01-01', ArtLayout.standard),
+      'vintage': ('Common', '2000-01-01', ArtLayout.vintage),
+    };
+
+    for (final entry in cases.entries) {
+      expect(
+        ArtLayoutValue.fromCatalog(entry.value.$1, entry.value.$2),
+        entry.value.$3,
+        reason: entry.key,
+      );
+    }
+  });
+
   test('clear art winner is high and OCR is never called', () async {
     final evaluation = ArtMatcher.evaluate(
       candidates0: [_candidate('a', 0.95), _candidate('b', 0.80)],
