@@ -182,6 +182,17 @@ flutter run
 flutter test   # parser/ranking units + FTS5 integration + widget smoke
 ```
 
+Build a release-mode Android APK for local installation or a GitHub Release:
+
+```bash
+./build.sh
+# build/app/outputs/flutter-apk/app-release.apk
+```
+
+`build.sh` uses `pokewallet.env` when present; keep that file local. Android
+release builds currently use the debug signing key configured in Gradle.
+Configure a private release keystore before publishing production builds.
+
 > Card artwork is not bundled: the app loads each card's
 > `image_url` (the owner's storage, e.g. `.../<card id>.webp`) over
 > the network, with a designed fallback while/when it is unavailable.
