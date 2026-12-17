@@ -1,3 +1,4 @@
 {
-    "cmake.sourceDirectory": "/home/chachie/StudioProjects/cardex/linux"
+    "cmake.sourceDirectory": "/home/chachie/StudioProjects/cardex/linux",
+    "gradle.nestedProjects": false
 }

@@ -9,16 +9,6 @@ import '../services/pricing_service.dart';
 import '../widgets/card_face.dart';
 import '../widgets/variant_tile.dart';
 
-/// Extension methods to resolve dynamic colors and styles for the current context brightness.
-extension ResolveColorX on BuildContext {
-  Color rc(Color c) => CupertinoDynamicColor.resolve(c, this);
-}
-
-/// Resolves the color inside a const TextStyle (e.g. AppTheme.title).
-extension ResolveStyleX on TextStyle {
-  TextStyle r(BuildContext context) {
-
-
 ///
 /// Fields:
 ///  - Name and collector number input (e.g. "Pikachu 025", "Eevee 133/165")
