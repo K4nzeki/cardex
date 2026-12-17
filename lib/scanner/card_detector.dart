@@ -151,13 +151,19 @@ abstract final class CardDetector {
         'ok',
       );
 
-      final areaFrac = quadAreaFrac(quad, wEff, hEff);
-      final (mmX, mmY) = minEdgeMargins(quad, wEff, hEff);
-      final inFrame = _fullyInFrame(quad, wEff, hEff);
-      final shapeOk = _shapeOk(quad);
+      // Phase 1 refinement: prefer a slightly larger card-shaped contour
+      // that fully contains the chosen quad (outer card edge rather than
+      // an inner border/frame). Area must be within [1.0, 1.25x] of the
+      // chosen quad and it must pass the same angle/side-ratio checks.
+      final refinedQuad = _findOuterContour(src, wEff, hEff, quad);
+      final finalQuad = refinedQuad ?? quad;
+      final areaFracFinal = quadAreaFrac(finalQuad, wEff, hEff);
+      final (mmXf, mmYf) = minEdgeMargins(finalQuad, wEff, hEff);
+      final inFrameFinal = _fullyInFrame(finalQuad, wEff, hEff);
+      final shapeOkFinal = _shapeOk(finalQuad);
 
       // Quality gates on the warped (252x352) card.
-      final warped = _warpGray(src, quad, wEff, hEff);
+      final warped = _warpGray(src, finalQuad, wEff, hEff);
       var sharpness = 0.0;
       var meanLuma = 0.0;
       var glareFrac = 0.0;
@@ -171,24 +177,24 @@ abstract final class CardDetector {
       }
 
       return DetectionResult(
-        quad: [for (final p in quad) NormPoint(p.x / wEff, p.y / hEff)],
+        quad: [for (final p in finalQuad) NormPoint(p.x / wEff, p.y / hEff)],
         gateSharpness: sharpness >= ScannerConfig.kMinSharpness,
         gateExposure:
             meanLuma >= ScannerConfig.kMinExposureMean &&
             meanLuma <= ScannerConfig.kMaxExposureMean,
         gateGlare: glareFrac <= ScannerConfig.kMaxGlareFrac,
         gateSize:
-            areaFrac >= ScannerConfig.kMinCardAreaFrac &&
-            areaFrac <= ScannerConfig.kMaxCardAreaFrac,
-        gateInFrame: inFrame,
-        gateShape: shapeOk,
+            areaFracFinal >= ScannerConfig.kMinCardAreaFrac &&
+            areaFracFinal <= ScannerConfig.kMaxCardAreaFrac,
+        gateInFrame: inFrameFinal,
+        gateShape: shapeOkFinal,
         sharpness: sharpness,
         meanLuma: meanLuma,
         glareFrac: glareFrac,
-        areaFrac: areaFrac,
+        areaFrac: areaFracFinal,
         detectMs: sw.elapsedMilliseconds,
-        minMarginX: mmX,
-        minMarginY: mmY,
+        minMarginX: mmXf,
+        minMarginY: mmYf,
       );
     } finally {
       src.dispose();
@@ -526,6 +532,124 @@ abstract final class CardDetector {
   }
 
   static bool _shapeOk(List<cv.Point> q) => _anglesOk(q) && _sideRatiosOk(q);
+
+  /// Phase 1 refinement: looks for a slightly larger card-shaped contour
+  /// that fully contains [chosenQuad] (outer card edge rather than an inner
+  /// border/frame). Area must be within [1.0, 1.25x] of the chosen quad,
+  /// same aspect ratio bounds, and pass angle/side-ratio checks.
+  static List<cv.Point>? _findOuterContour(
+    cv.Mat src,
+    int w,
+    int h,
+    List<cv.Point> chosenQuad,
+  ) {
+    final chosenArea = quadAreaFrac(chosenQuad, w, h);
+    final minAreaPx = chosenArea * 1.0 * (w * h);
+    final maxAreaPx = chosenArea * 1.25 * (w * h);
+
+    final blurred = cv.gaussianBlur(src, (5, 5), 0);
+    List<cv.Point>? result;
+    try {
+      final median = _median(blurred);
+      final lower = (0.66 * median).clamp(1, 254).toDouble();
+      final upper = (1.33 * median).clamp(lower + 1, 255).toDouble();
+      final edges = cv.canny(blurred, lower, upper);
+      try {
+        final kernel = cv.getStructuringElement(cv.MORPH_RECT, (3, 3));
+        final dilated = cv.dilate(edges, kernel);
+        kernel.dispose();
+        try {
+          final (contours, hierarchy) = cv.findContours(
+            dilated,
+            cv.RETR_EXTERNAL,
+            cv.CHAIN_APPROX_SIMPLE,
+          );
+          try {
+            for (var i = 0; i < contours.length; i++) {
+              final contour = contours[i];
+              final area = cv.contourArea(contour);
+              if (area < minAreaPx || area > maxAreaPx) {
+                contour.dispose();
+                continue;
+              }
+              final peri = cv.arcLength(contour, true);
+              cv.VecPoint? approx;
+              for (final epsFrac in [0.025, 0.04, 0.06, 0.09]) {
+                if (approx != null) approx.dispose();
+                approx = cv.approxPolyDP(contour, epsFrac * peri, true);
+                if (approx.length == 4) break;
+              }
+              if (approx == null || approx.length != 4) {
+                approx?.dispose();
+                contour.dispose();
+                continue;
+              }
+              final pts = [for (var j = 0; j < 4; j++) approx[j]];
+              final ordered = _orderPoints(pts);
+              try {
+                if (!cv.isContourConvex(approx)) continue;
+                if (!_anglesOk(ordered)) continue;
+                if (!_sideRatiosOk(ordered)) continue;
+                if (!_containsQuad(ordered, chosenQuad)) continue;
+                // Prefer the larger area (closer to true outer edge).
+                final resultArea = result == null
+                    ? -1.0
+                    : quadAreaFrac(result, w, h) * (w * h);
+                if (area > resultArea) {
+                  result = ordered;
+                }
+              } finally {
+                approx.dispose();
+              }
+              contour.dispose();
+            }
+          } finally {
+            contours.dispose();
+            hierarchy.dispose();
+          }
+        } finally {
+          dilated.dispose();
+        }
+      } finally {
+        edges.dispose();
+      }
+    } finally {
+      blurred.dispose();
+    }
+    return result;
+  }
+
+  /// Checks whether [outer] (convex quad) fully contains [inner] (convex
+  /// quad): all 4 corners of [inner] must lie inside [outer].
+  static bool _containsQuad(List<cv.Point> outer, List<cv.Point> inner) {
+    for (final p in inner) {
+      if (!_pointInConvexQuad(p, outer)) return false;
+    }
+    return true;
+  }
+
+  /// Ray/cross-product test: is [p] inside convex quad [q]? Handles both
+  /// clockwise and counter-clockwise winding.
+  static bool _pointInConvexQuad(cv.Point p, List<cv.Point> q) {
+    var signedArea = 0.0;
+    for (var i = 0; i < 4; i++) {
+      final a = q[i];
+      final b = q[(i + 1) % 4];
+      signedArea += (a.x * b.y - b.x * a.y);
+    }
+    final clockwise = signedArea < 0;
+    for (var i = 0; i < 4; i++) {
+      final a = q[i];
+      final b = q[(i + 1) % 4];
+      final cross = (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+      if (clockwise) {
+        if (cross > 0) return false;
+      } else {
+        if (cross < 0) return false;
+      }
+    }
+    return true;
+  }
 
   static double _median(cv.Mat gray) {
     // Sampled median: every 16th pixel is plenty for adaptive Canny

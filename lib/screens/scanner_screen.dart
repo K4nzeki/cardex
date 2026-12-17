@@ -487,6 +487,11 @@ class _ScannerScreenState extends State<ScannerScreen>
       for (final p in validDet.quad)
         cv.Point((p.x * still.width).round(), (p.y * still.height).round()),
     ];
+    // Full-card image (captured thumbnail + OCR) uses the margin warp
+    // so the whole card edge is visible. The art path stays on the
+    // calibrated warp because art matching thresholds were calibrated
+    // on the old (shrunk) rectangle.
+    final srcSize = (still.width, still.height);
     final artRectified = CardRectifier.rectify(
       still,
       q,
@@ -497,6 +502,9 @@ class _ScannerScreenState extends State<ScannerScreen>
       still,
       q,
       outWidth: ScannerConfig.kOcrWarpWidth,
+      margin: ScannerConfig.kFullCardMargin,
+      srcWidth: srcSize.$1,
+      srcHeight: srcSize.$2,
     );
     for (final p in q) {
       p.dispose();
@@ -514,8 +522,9 @@ class _ScannerScreenState extends State<ScannerScreen>
     }
 
     // Captured-photo thumbnail for post-scan verification (display only).
+    // Use the full-card (margin) image so the whole card edge is shown.
     try {
-      final (_, bytes) = cv.imencode('.jpg', artRectified);
+      final (_, bytes) = cv.imencode('.jpg', ocrRectified);
       _capturedRectifiedBytes = Uint8List.fromList(bytes);
     } catch (_) {
       _capturedRectifiedBytes = null;

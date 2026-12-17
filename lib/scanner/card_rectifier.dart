@@ -17,8 +17,17 @@ abstract final class CardRectifier {
     List<cv.Point> quadPx, {
     int outWidth = ScannerConfig.kWarpWidth,
     double shrink = 0.0,
+    double margin = 0.0,
+    int? srcWidth,
+    int? srcHeight,
   }) {
-    final ordered = _orderAndMaybeRotate(quadPx, shrink);
+    final ordered = _orderAndMaybeRotate(
+      quadPx,
+      shrink,
+      margin,
+      srcWidth: srcWidth,
+      srcHeight: srcHeight,
+    );
     final outH = (outWidth * 1.397).round();
     final dst = cv.VecPoint.fromList([
       cv.Point(0, 0),
@@ -41,7 +50,10 @@ abstract final class CardRectifier {
   static List<cv.Point> _orderAndMaybeRotate(
     List<cv.Point> pts,
     double shrink,
-  ) {
+    double margin, {
+    int? srcWidth,
+    int? srcHeight,
+  }) {
     var tl = pts.first, tr = pts.first, br = pts.first, bl = pts.first;
     for (final p in pts) {
       if (p.x + p.y < tl.x + tl.y) tl = p;
@@ -59,18 +71,36 @@ abstract final class CardRectifier {
     } else {
       ordered = [tl, tr, br, bl];
     }
-    if (shrink <= 0) return ordered;
-    // Inset each corner toward the centroid by [shrink] of its
-    // distance to the centroid.
+
+    if (shrink <= 0 && margin <= 0) return ordered;
+
+    // Combine shrink (inward: p moves toward the centroid) and
+    // margin (outward: p moves away from the centroid). Net factor
+    // is margin - shrink.
     final cx = ordered.fold<int>(0, (s, p) => s + p.x) / 4;
     final cy = ordered.fold<int>(0, (s, p) => s + p.y) / 4;
-    return [
+    final factor = margin - shrink;
+
+    var adjusted = [
       for (final p in ordered)
         cv.Point(
-          (p.x + (cx - p.x) * shrink).round(),
-          (p.y + (cy - p.y) * shrink).round(),
+          (p.x + (p.x - cx) * factor).round(),
+          (p.y + (p.y - cy) * factor).round(),
         ),
     ];
+
+    // Clamp to source image bounds if provided.
+    if (srcWidth != null && srcHeight != null) {
+      adjusted = [
+        for (final p in adjusted)
+          cv.Point(
+            p.x.clamp(0, srcWidth - 1),
+            p.y.clamp(0, srcHeight - 1),
+          ),
+      ];
+    }
+
+    return adjusted;
   }
 
   /// Rotates a warped card 180° (for upside-down fingerprint/OCR).

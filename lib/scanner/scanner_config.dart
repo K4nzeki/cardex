@@ -53,6 +53,9 @@ abstract final class ScannerConfig {
   static const double kMinSideRatio = 1.18;
   static const double kMaxSideRatio = 1.65;
 
+  /// Full-card margin for auto-crop (outward expansion in fractions).
+  static const double kFullCardMargin = 0.02;
+
   /// Minimum contour area fraction for the min-area-rect fallback.
   /// Used only when no approxPoly quad passes; keeps phone-edge and
   /// non-convex frames from becoming hard misses.
