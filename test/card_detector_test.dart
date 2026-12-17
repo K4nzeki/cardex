@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:cardex/scanner/card_detector.dart';
 import 'package:cardex/scanner/card_rectifier.dart';
+import 'package:cardex/scanner/scanner_frame_transform.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:opencv_dart/opencv_dart.dart' as cv;
 
@@ -52,6 +53,54 @@ void main() {
     }
     expect(maxErr, lessThan(0.02));
   });
+
+  test('broken outer edge does not promote an inner printed frame to a card', () {
+    final (yBytes, w, h, stride, truth) = _makeScene(
+      withCard: true,
+      withInnerFrame: true,
+      breakTopEdge: true,
+    );
+    final result = CardDetector.detectCard(yBytes, w, h, stride);
+
+    if (result != null) {
+      expect(result.areaFrac, greaterThan(0.24));
+      var maxErr = 0.0;
+      for (var i = 0; i < 4; i++) {
+        maxErr = math.max(
+          maxErr,
+          math.max(
+            (result.quad[i].x - truth[i].x).abs(),
+            (result.quad[i].y - truth[i].y).abs(),
+          ),
+        );
+      }
+      expect(maxErr, lessThan(0.10));
+    }
+  });
+
+  test(
+    'sideways card remains detectable after display-orientation rotation',
+    () {
+      final (yBytes, w, h, stride, _) = _makeScene(withCard: true);
+      final rotated = ScannerFrameTransform.rotateYPlane(
+        bytes: yBytes,
+        width: w,
+        height: h,
+        rowStride: stride,
+        rotationDegrees: 90,
+      );
+      final result = CardDetector.detectCard(
+        rotated.bytes,
+        rotated.width,
+        rotated.height,
+        rotated.width,
+      );
+
+      expect(result, isNotNull);
+      expect(result!.gateShape, isTrue);
+      expect(result.areaFrac, greaterThan(0.2));
+    },
+  );
 
   test('decoy rectangles are rejected (phone 16:9 + square)', () {
     for (final (name, wFrac, hFrac) in [
@@ -123,7 +172,11 @@ cv.Mat _matFromScene(Uint8List y, int w, int h, int stride) {
 /// Builds a 320x240 Y-plane scene: noisy dark background + a bright
 /// card-shaped rectangle (portrait-ish, slight perspective) when
 /// [withCard], else just background.
-_Scene _makeScene({required bool withCard, bool withInnerFrame = false}) {
+_Scene _makeScene({
+  required bool withCard,
+  bool withInnerFrame = false,
+  bool breakTopEdge = false,
+}) {
   const w = 320, h = 240;
   final rng = math.Random(99);
   final pixels = List<int>.generate(w * h, (_) => 70 + rng.nextInt(30));
@@ -160,6 +213,13 @@ _Scene _makeScene({required bool withCard, bool withInnerFrame = false}) {
         pixels[y * w + x] = inArt
             ? 110 + rng.nextInt(40)
             : 200 + rng.nextInt(30);
+      }
+    }
+    if (breakTopEdge) {
+      for (var y = (h * 0.06).round(); y < (h * 0.18).round(); y++) {
+        for (var x = (w * 0.40).round(); x < (w * 0.64).round(); x++) {
+          pixels[y * w + x] = 218;
+        }
       }
     }
     if (withInnerFrame) {

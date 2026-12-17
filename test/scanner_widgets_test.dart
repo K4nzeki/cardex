@@ -6,38 +6,18 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  testWidgets('mode pill has the exact visual-match label', (tester) async {
-    await tester.pumpWidget(_app(const ScannerModePill()));
-    expect(find.text('Mode: Art Recognition (Visual Match)'), findsOneWidget);
-  });
-
   testWidgets('recognizing status badge uses the exact analyzing text', (
     tester,
   ) async {
     await tester.pumpWidget(
       _app(
         const ScannerStatusBadge(
-          text: 'Analyzing Visual Art...',
+          text: 'Identifying card…',
           state: ScanState.recognizing,
         ),
       ),
     );
-    expect(find.text('Analyzing Visual Art...'), findsOneWidget);
-  });
-
-  testWidgets('callout hides confidence until a real similarity exists', (
-    tester,
-  ) async {
-    await tester.pumpWidget(
-      _app(const ScannerArtworkCallout(similarity: null)),
-    );
-    expect(find.text('Matching artwork pattern...'), findsOneWidget);
-    expect(find.textContaining('% Confidence'), findsNothing);
-
-    await tester.pumpWidget(
-      _app(const ScannerArtworkCallout(similarity: 0.98)),
-    );
-    expect(find.text('98% Confidence'), findsOneWidget);
+    expect(find.text('Identifying card…'), findsOneWidget);
   });
 
   testWidgets('capture button disables while recognizing', (tester) async {
@@ -46,35 +26,39 @@ void main() {
     expect(button.onPressed, isNull);
   });
 
-  test('mapped quad uses contain fit without extra rotation', () {
-    // Regression: cover + sensor rotation shifted the box by half a
-    // card ("only right half scanned"). CameraPreview letterboxes,
-    // so corners must land inside the box at their normalized spots.
-    final pts = ScannerViewfinderGeometry.mappedQuad(
-      normalizedQuad: const [
-        Offset(0, 0),
-        Offset(1, 0),
-        Offset(1, 1),
-        Offset(0, 1),
-      ],
-      analysisW: 720,
-      analysisH: 480,
-      size: const Size(360, 640),
-      sensorOrientation: 270,
-    );
-    expect(pts[0].dx, closeTo(0, 0.01));
-    expect(pts[1].dx, closeTo(360, 0.01));
-    expect(pts[2].dy, greaterThan(pts[0].dy));
-    final center = ScannerViewfinderGeometry.mappedQuad(
-      normalizedQuad: const [Offset(0.5, 0.5)],
-      analysisW: 720,
-      analysisH: 480,
-      size: const Size(360, 640),
-      sensorOrientation: 270,
-    ).single;
-    expect(center.dx, closeTo(180, 0.01));
-    expect(center.dy, closeTo(320, 0.01));
-  });
+  test(
+    'mapped quad uses display-oriented contain fit for every sensor angle',
+    () {
+      for (final sensorOrientation in [0, 90, 180, 270]) {
+        final pts = ScannerViewfinderGeometry.mappedQuad(
+          normalizedQuad: const [
+            Offset(0, 0),
+            Offset(1, 0),
+            Offset(1, 1),
+            Offset(0, 1),
+          ],
+          analysisW: 480,
+          analysisH: 720,
+          size: const Size(360, 640),
+          sensorOrientation: sensorOrientation,
+        );
+        expect(pts[0].dx, closeTo(0, 0.01));
+        expect(pts[0].dy, closeTo(50, 0.01));
+        expect(pts[1].dx, closeTo(360, 0.01));
+        expect(pts[2].dy, closeTo(590, 0.01));
+
+        final center = ScannerViewfinderGeometry.mappedQuad(
+          normalizedQuad: const [Offset(0.5, 0.5)],
+          analysisW: 480,
+          analysisH: 720,
+          size: const Size(360, 640),
+          sensorOrientation: sensorOrientation,
+        ).single;
+        expect(center.dx, closeTo(180, 0.01));
+        expect(center.dy, closeTo(320, 0.01));
+      }
+    },
+  );
 
   testWidgets('viewfinder painter derives the matcher art bounds', (
     tester,
@@ -95,209 +79,113 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('match panel shows local card facts and real similarity', (
-    tester,
-  ) async {
-    await tester.pumpWidget(
-      _app(
-        ScannerMatchPanel(
-          card: _card(),
-          confidence: ScanConfidence.high,
-          similarity: 0.98,
-          onAdd: () {},
-          onScanNext: () {},
-        ),
-      ),
-    );
-    expect(find.text('MATCH FOUND:'), findsOneWidget);
-    expect(find.text('Greedent'), findsOneWidget);
-    expect(
-      find.text('SV100/SV122 (Shining Fates: Shiny Vault)'),
-      findsOneWidget,
-    );
-    expect(
-      find.text('Artist: Hideki Ishikawa · Rarity: Shiny Rare'),
-      findsOneWidget,
-    );
-    expect(find.text('Art Match: 98% (Visual Signature)'), findsOneWidget);
-    expect(
-      find.text(
-        'Searching database by illustration & visual features, ignoring text/names.',
-      ),
-      findsOneWidget,
-    );
-  });
+  testWidgets(
+    'result panel requires confirmation and has one scan-again action',
+    (tester) async {
+      var confirms = 0;
+      var scans = 0;
+      tester.view.physicalSize = const Size(360, 640);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
 
-  testWidgets('match panel omits empty artist and rarity', (tester) async {
-    await tester.pumpWidget(
-      _app(
-        ScannerMatchPanel(
-          card: _card(artist: '', rarity: ''),
-          confidence: ScanConfidence.high,
-          similarity: 0.98,
-          onAdd: () {},
-          onScanNext: () {},
+      await tester.pumpWidget(
+        _app(
+          ScannerMatchPanel(
+            card: _card(),
+            candidates: [
+              _card(),
+              _card(id: 'sv8-101', number: 'SV101/SV122'),
+            ],
+            confidence: ScanConfidence.high,
+            capturedPhoto: const SizedBox.shrink(key: Key('captured-scan')),
+            onConfirm: () => confirms++,
+            onScanAgain: () => scans++,
+            onSearchManually: () {},
+            onCancel: () {},
+            onSelect: (_) {},
+          ),
         ),
-      ),
-    );
-    expect(find.textContaining('Artist:'), findsNothing);
-    expect(find.textContaining('Rarity:'), findsNothing);
-  });
+      );
+      expect(find.text('Strong match'), findsOneWidget);
+      expect(find.text('Confirm match'), findsOneWidget);
+      expect(find.text('Scan again'), findsOneWidget);
+      expect(find.byKey(const Key('captured-scan')), findsOneWidget);
+      expect(find.textContaining('%'), findsNothing);
+      expect(find.textContaining('ignoring text/names'), findsNothing);
+      await tester.tap(find.text('Confirm match'));
+      await tester.tap(find.text('Scan again'));
+      expect(confirms, 1);
+      expect(scans, 1);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
-  testWidgets('match panel omits art match without similarity', (tester) async {
-    await tester.pumpWidget(
-      _app(
-        ScannerMatchPanel(
-          card: _card(),
-          confidence: ScanConfidence.high,
-          similarity: null,
-          onAdd: () {},
-          onScanNext: () {},
+  testWidgets(
+    'ambiguous result displays candidates and can be manually searched',
+    (tester) async {
+      var selected = '';
+      var manualSearches = 0;
+      var confirms = 0;
+      CardModel? selectedCard;
+      final first = _card(id: 'sv8-100');
+      final second = _card(id: 'sv8-101', number: 'SV101/SV122');
+      await tester.pumpWidget(
+        _app(
+          StatefulBuilder(
+            builder: (context, setState) => ScannerMatchPanel(
+              card: null,
+              candidates: [first, second],
+              selectedCard: selectedCard,
+              confidence: ScanConfidence.low,
+              onConfirm: () => confirms++,
+              onScanAgain: () {},
+              onSearchManually: () => manualSearches++,
+              onCancel: () {},
+              onSelect: (candidate) {
+                selected = candidate.id;
+                setState(() => selectedCard = candidate);
+              },
+            ),
+          ),
         ),
-      ),
-    );
-    expect(find.textContaining('Art Match:'), findsNothing);
-  });
-
-  testWidgets('match panel shows market value and captured scan', (
-    tester,
-  ) async {
-    await tester.pumpWidget(
-      _app(
-        ScannerMatchPanel(
-          card: _card(),
-          confidence: ScanConfidence.high,
-          similarity: 0.98,
-          marketUsd: 12.5,
-          capturedPhoto: const SizedBox.shrink(key: Key('captured-scan')),
-          onAdd: () {},
-          onScanNext: () {},
-        ),
-      ),
-    );
-    expect(find.text('Market value: \$12.50'), findsOneWidget);
-    expect(find.byKey(const Key('captured-scan')), findsOneWidget);
-    expect(find.text('Your scan'), findsOneWidget);
-    expect(find.text('Matched'), findsOneWidget);
-  });
-
-  testWidgets('match panel omits Your scan label when capturedPhoto is null', (
-    tester,
-  ) async {
-    await tester.pumpWidget(
-      _app(
-        ScannerMatchPanel(
-          card: _card(),
-          confidence: ScanConfidence.high,
-          similarity: 0.98,
-          capturedPhoto: null,
-          onAdd: () {},
-          onScanNext: () {},
-        ),
-      ),
-    );
-    expect(find.text('Your scan'), findsNothing);
-    expect(find.text('Matched'), findsOneWidget);
-  });
-
-  testWidgets('match panel handles loading and missing market value', (
-    tester,
-  ) async {
-    await tester.pumpWidget(
-      _app(
-        ScannerMatchPanel(
-          card: _card(),
-          confidence: ScanConfidence.high,
-          similarity: 0.98,
-          priceLoading: true,
-          onAdd: () {},
-          onScanNext: () {},
-        ),
-      ),
-    );
-    expect(find.text('Market value: loading…'), findsOneWidget);
-    final loadingButtons = tester
-        .widgetList<CupertinoButton>(find.byType(CupertinoButton))
-        .toList();
-    expect(loadingButtons.every((button) => button.onPressed != null), isTrue);
-
-    await tester.pumpWidget(
-      _app(
-        ScannerMatchPanel(
-          card: _card(),
-          confidence: ScanConfidence.high,
-          similarity: 0.98,
-          priceLoading: false,
-          marketUsd: null,
-          onAdd: () {},
-          onScanNext: () {},
-        ),
-      ),
-    );
-    expect(find.text('Market value: not available'), findsOneWidget);
-  });
-
-  testWidgets('match panel disables actions while saving', (tester) async {
-    await tester.pumpWidget(
-      _app(
-        ScannerMatchPanel(
-          card: _card(),
-          confidence: ScanConfidence.high,
-          similarity: 0.98,
-          saving: true,
-          onAdd: () {},
-          onScanNext: () {},
-        ),
-      ),
-    );
-    expect(find.text('Saving…'), findsOneWidget);
-    final buttons = tester
-        .widgetList<CupertinoButton>(find.byType(CupertinoButton))
-        .toList();
-    expect(buttons.every((button) => button.onPressed == null), isTrue);
-  });
-
-  testWidgets('match panel does not overflow at 360x640', (tester) async {
-    tester.view.physicalSize = const Size(360, 640);
-    tester.view.devicePixelRatio = 1.0;
-    addTearDown(tester.view.reset);
-
-    await tester.pumpWidget(
-      _app(
-        ScannerMatchPanel(
-          card: _card(),
-          confidence: ScanConfidence.high,
-          similarity: 0.98,
-          marketUsd: 12.5,
-          capturedPhoto: const SizedBox.shrink(),
-          onAdd: () {},
-          onScanNext: () {},
-        ),
-      ),
-    );
-    expect(tester.takeException(), isNull);
-  });
+      );
+      expect(find.text('Not sure — choose a card'), findsOneWidget);
+      var confirm = tester.widget<CupertinoButton>(
+        find.widgetWithText(CupertinoButton, 'Confirm match'),
+      );
+      expect(confirm.onPressed, isNull);
+      await tester.tap(find.text('SV101/SV122'));
+      await tester.pump();
+      expect(selected, second.id);
+      confirm = tester.widget<CupertinoButton>(
+        find.widgetWithText(CupertinoButton, 'Confirm match'),
+      );
+      expect(confirm.onPressed, isNotNull);
+      await tester.tap(find.text('Confirm match'));
+      await tester.tap(find.text('Search manually'));
+      expect(confirms, 1);
+      expect(manualSearches, 1);
+    },
+  );
 
   testWidgets('scanner toast shows success and error text', (tester) async {
     await tester.pumpWidget(
-      _app(
-        const ScannerToast(
-          text: 'Saved · Greedent',
-          isError: false,
-        ),
-      ),
+      _app(const ScannerToast(text: 'Saved · Greedent', isError: false)),
     );
     expect(find.text('Saved · Greedent'), findsOneWidget);
 
     await tester.pumpWidget(
       _app(
         const ScannerToast(
-          text: "Couldn't save — tap Scan next to retry",
+          text: "Couldn't save — try Confirm match again",
           isError: true,
         ),
       ),
     );
-    expect(find.text("Couldn't save — tap Scan next to retry"), findsOneWidget);
+    expect(
+      find.text("Couldn't save — try Confirm match again"),
+      findsOneWidget,
+    );
   });
 }
 
@@ -306,15 +194,17 @@ Widget _app(Widget child) => CupertinoApp(
 );
 
 CardModel _card({
+  String id = 'sv8-100',
+  String number = 'SV100/SV122',
   String artist = 'Hideki Ishikawa',
   String rarity = 'Shiny Rare',
 }) => CardModel(
-  id: 'sv8-100',
+  id: id,
   cleanName: 'greedent',
   displayName: 'Greedent',
   setCode: 'SV',
   setName: 'Shining Fates: Shiny Vault',
-  number: 'SV100/SV122',
+  number: number,
   normalizedNumber: '100',
   printedTotal: 122,
   rarity: rarity,

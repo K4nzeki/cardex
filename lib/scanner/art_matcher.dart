@@ -112,14 +112,33 @@ abstract final class ArtMatcher {
     required List<CardModel> tiedCards,
     required List<CardModel> ocrCards,
   }) {
-    if (parsed.number == null || parsed.printedTotal == null) return const [];
+    if (parsed.number == null || parsed.setCode == null) return const [];
+    final setCode = parsed.setCode!.toLowerCase();
     return [
       for (final card in tiedCards)
         if (ocrCards.any((candidate) => candidate.id == card.id) &&
             card.normalizedNumber == parsed.number &&
-            card.printedTotal == parsed.printedTotal)
+            card.setCode.toLowerCase() == setCode &&
+            _nameMatches(parsed.nameGuess, card))
           card,
     ];
+  }
+
+  static List<CardModel> rankCardsByOcr(
+    ParsedCardText parsed,
+    List<CardModel> cards,
+  ) {
+    final ranked = [
+      for (var i = 0; i < cards.length; i++) (card: cards[i], index: i),
+    ];
+    ranked.sort((a, b) {
+      final byOcr = _ocrScore(
+        parsed,
+        b.card,
+      ).compareTo(_ocrScore(parsed, a.card));
+      return byOcr != 0 ? byOcr : a.index.compareTo(b.index);
+    });
+    return [for (final entry in ranked) entry.card];
   }
 
   static Future<ArtResolution> resolve({
@@ -136,13 +155,13 @@ abstract final class ArtMatcher {
     // The test "clear art winner is high and OCR is never called" verifies
     // that when the art match is decisive, we skip OCR entirely.
     if (evaluation.decision == ArtDecision.high && bestCard != null) {
-    return ArtResolution(
-    decision: ArtDecision.high,
-    best: bestCard,
-    alternatives: cards.take(5).toList(),
-    parsed: const ParsedCardText(),
-    ocrRan: false,
-    );
+      return ArtResolution(
+        decision: ArtDecision.high,
+        best: bestCard,
+        alternatives: cards.take(5).toList(),
+        parsed: const ParsedCardText(),
+        ocrRan: false,
+      );
     }
 
     // For tie and fallback paths, run OCR to re-rank.
@@ -154,8 +173,13 @@ abstract final class ArtMatcher {
     for (final card in cards) {
       scored[card] = _ocrScore(parsed, card);
     }
-    final sortedCards = cards.toList()
-      ..sort((a, b) => (scored[b] ?? 0).compareTo(scored[a] ?? 0));
+    final sortedCards =
+        [for (var i = 0; i < cards.length; i++) (card: cards[i], index: i)]
+          ..sort((a, b) {
+            final byOcr = (scored[b.card] ?? 0).compareTo(scored[a.card] ?? 0);
+            return byOcr != 0 ? byOcr : a.index.compareTo(b.index);
+          });
+    final rankedCards = [for (final entry in sortedCards) entry.card];
 
     // Tie resolution
     if (evaluation.decision == ArtDecision.tie) {
@@ -171,18 +195,19 @@ abstract final class ArtMatcher {
       return ArtResolution(
         decision: exact.length == 1 ? ArtDecision.high : ArtDecision.tie,
         best: exact.length == 1 ? exact.single : null,
-        alternatives: sortedCards.take(5).toList(),
+        alternatives: rankedCards.take(5).toList(),
         parsed: parsed,
         ocrRan: true,
       );
     }
 
     // Fallback: check if OCR can make a plausible selection from top candidates
-    if (bestCard != null && scored[bestCard]! >= ScannerConfig.kOcrBoostThreshold) {
+    if (bestCard != null &&
+        scored[bestCard]! >= ScannerConfig.kOcrBoostThreshold) {
       return ArtResolution(
         decision: ArtDecision.high,
         best: bestCard,
-        alternatives: sortedCards.take(5).toList(),
+        alternatives: rankedCards.take(5).toList(),
         parsed: parsed,
         ocrRan: true,
       );
@@ -190,7 +215,7 @@ abstract final class ArtMatcher {
 
     return ArtResolution(
       decision: ArtDecision.fallback,
-      alternatives: sortedCards.take(5).toList(),
+      alternatives: rankedCards.take(5).toList(),
       parsed: parsed,
       ocrRan: true,
     );
@@ -198,11 +223,7 @@ abstract final class ArtMatcher {
 
   static int _ocrScore(ParsedCardText p, CardModel cand) {
     var score = 0;
-    final nameHit =
-        p.nameGuess != null &&
-        p.nameGuess!.isNotEmpty &&
-        (cand.cleanName.toLowerCase().contains(p.nameGuess!.toLowerCase()) ||
-            p.nameGuess!.toLowerCase().contains(cand.cleanName.toLowerCase()));
+    final nameHit = _nameMatches(p.nameGuess, cand);
     final numberHit = p.number != null && p.number == cand.normalizedNumber;
     final setHit =
         (p.printedTotal != null &&
@@ -217,5 +238,12 @@ abstract final class ArtMatcher {
     if (numberHit && setHit) score += ScannerConfig.kOcrBoostNumberSet;
     if (hpHit) score += ScannerConfig.kOcrBoostHp;
     return score;
+  }
+
+  static bool _nameMatches(String? nameGuess, CardModel card) {
+    if (nameGuess == null || nameGuess.isEmpty) return true;
+    final guess = nameGuess.toLowerCase();
+    final name = card.cleanName.toLowerCase();
+    return name.contains(guess) || guess.contains(name);
   }
 }

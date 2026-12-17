@@ -475,33 +475,24 @@ class CardRecognizer {
 
   Future<ArtRecognitionResult> recognizeArtwork({
     required cv.Mat rectifiedBgr,
-    required cv.Mat legacyRectifiedBgr,
     required ArtIndex artIndex,
     required Future<List<CardModel>> Function(Iterable<String> ids) cardsByIds,
     required Future<ParsedCardText> Function() ocr,
     required Future<List<CardModel>> Function(ParsedCardText parsed) resolveOcr,
-    Future<cv.Mat> Function()? legacyRectifiedBgrProvider,
-    List<ArtDescriptor>? descriptors0,
-    Future<List<ArtDescriptor>> Function()? descriptors180,
+    List<ArtDescriptor?>? descriptors0,
+    Future<List<ArtDescriptor?>> Function()? descriptors180,
     Map<String, int> timingsMs = const {},
   }) async {
     final timings = Map<String, int>.from(timingsMs);
     if (!artIndex.isAvailable) {
-      final fallback = await _legacyFallbackUsingProvider(
-        legacyRectifiedBgr,
-        legacyRectifiedBgrProvider,
+      return _ocrOnlyFallback(
         ocr,
         resolveOcr,
-        cardsByIds,
-        timings,
-      );
-      return ArtRecognitionResult(
-        result: fallback,
-        decision: ArtDecision.fallback,
         candidates: const [],
         orientation: 0,
-        similarity0: 0,
-        similarity180: 0,
+        similarity0: -1,
+        similarity180: -1,
+        timings: timings,
       );
     }
 
@@ -542,63 +533,47 @@ class CardRecognizer {
     final similarity0 = evaluation.similarity0;
     final similarity180 = evaluation.similarity180;
     final best = candidates.firstOrNull;
-    if (best == null) {
-      return ArtRecognitionResult(
-        result: ScanResult(
-          confidence: ScanConfidence.low,
-          parsed: const ParsedCardText(),
-          timingsMs: timings,
-        ),
-        decision: ArtDecision.fallback,
-        candidates: const [],
-        orientation: orientation,
-        similarity0: similarity0,
-        similarity180: similarity180,
-      );
-    }
-
-    if (evaluation.decision == ArtDecision.fallback &&
-        best.similarity >= ScannerConfig.kArtMinSimilarity) {
-      final cards = await cardsByIds(candidates.take(5).map((c) => c.cardId));
-      return ArtRecognitionResult(
-        result: ScanResult(
-          confidence: ScanConfidence.low,
-          alternatives: cards.take(5).toList(),
-          parsed: const ParsedCardText(),
-          timingsMs: timings,
-        ),
-        decision: ArtDecision.fallback,
+    if (best == null || best.similarity < ScannerConfig.kArtMinSimilarity) {
+      return _ocrOnlyFallback(
+        ocr,
+        resolveOcr,
         candidates: candidates,
         orientation: orientation,
         similarity0: similarity0,
         similarity180: similarity180,
+        timings: timings,
       );
     }
 
-    final cards = await cardsByIds(
-      candidates
-          .take(evaluation.decision == ArtDecision.high ? 5 : 30)
-          .map((c) => c.cardId),
+    sw
+      ..reset()
+      ..start();
+    final fetchedCards = await cardsByIds(
+      candidates.take(ScannerConfig.kArtTopK).map((c) => c.cardId),
     );
+    timings['db'] = sw.elapsedMilliseconds;
+    final fetchedById = {for (final card in fetchedCards) card.id: card};
+    final cards = [
+      for (final candidate in candidates.take(ScannerConfig.kArtTopK))
+        ?fetchedById[candidate.cardId],
+    ];
     final cardById = {for (final card in cards) card.id: card};
     final bestCard = cardById[best.cardId];
     if (bestCard == null) {
-      return ArtRecognitionResult(
-        result: ScanResult(
-          confidence: ScanConfidence.low,
-          alternatives: cards.take(5).toList(),
-          parsed: const ParsedCardText(),
-          timingsMs: timings,
-        ),
-        decision: ArtDecision.fallback,
+      return _ocrOnlyFallback(
+        ocr,
+        resolveOcr,
         candidates: candidates,
         orientation: orientation,
         similarity0: similarity0,
         similarity180: similarity180,
+        timings: timings,
       );
     }
 
-    sw.reset();
+    sw
+      ..reset()
+      ..start();
     final resolution = await ArtMatcher.resolve(
       evaluation: evaluation,
       cards: cards,
@@ -644,22 +619,77 @@ class CardRecognizer {
       );
     }
 
-    final fallback = await _legacyFallbackUsingProvider(
-      legacyRectifiedBgr,
-      legacyRectifiedBgrProvider,
-      ocr,
-      resolveOcr,
-      cardsByIds,
-      timings,
-    );
     return ArtRecognitionResult(
-      result: fallback,
+      result: ScanResult(
+        confidence: ScanConfidence.low,
+        alternatives: resolution.alternatives.take(5).toList(),
+        parsed: resolution.parsed,
+        timingsMs: timings,
+      ),
       decision: ArtDecision.fallback,
       candidates: candidates,
       orientation: orientation,
       similarity0: similarity0,
       similarity180: similarity180,
+      ocrRan: resolution.ocrRan,
+      parsed: resolution.parsed,
     );
+  }
+
+  Future<ArtRecognitionResult> _ocrOnlyFallback(
+    Future<ParsedCardText> Function() ocr,
+    Future<List<CardModel>> Function(ParsedCardText parsed) resolveOcr, {
+    required List<ArtCandidate> candidates,
+    required int orientation,
+    required double similarity0,
+    required double similarity180,
+    required Map<String, int> timings,
+  }) async {
+    final watch = Stopwatch()..start();
+    final parsed = await ocr();
+    timings['ocr'] = watch.elapsedMilliseconds;
+    watch
+      ..reset()
+      ..start();
+    final resolved = await resolveOcr(parsed);
+    timings['db'] = (timings['db'] ?? 0) + watch.elapsedMilliseconds;
+    final ranked = ArtMatcher.rankCardsByOcr(parsed, resolved);
+    CardModel? exact;
+    if (parsed.number != null && parsed.setCode != null) {
+      final setCode = parsed.setCode!.toLowerCase();
+      final matches = ranked
+          .where(
+            (card) =>
+                card.normalizedNumber == parsed.number &&
+                card.setCode.toLowerCase() == setCode &&
+                _ocrNameMatches(parsed.nameGuess, card),
+          )
+          .toList();
+      if (matches.length == 1) exact = matches.single;
+    }
+    return ArtRecognitionResult(
+      result: ScanResult(
+        confidence: exact == null ? ScanConfidence.low : ScanConfidence.high,
+        best: exact,
+        alternatives: ranked.take(5).toList(),
+        parsed: parsed,
+        timingsMs: timings,
+      ),
+      decision: exact == null ? ArtDecision.fallback : ArtDecision.high,
+      candidates: candidates,
+      orientation: orientation,
+      similarity0: similarity0,
+      similarity180: similarity180,
+      ocrRan: true,
+      parsed: parsed,
+    );
+  }
+
+  bool _ocrNameMatches(String? guess, CardModel card) {
+    if (guess == null || guess.isEmpty) return true;
+    final normalizedGuess = guess.toLowerCase();
+    final name = card.cleanName.toLowerCase();
+    return name.contains(normalizedGuess) || normalizedGuess.contains(name);
   }
 
   Future<List<ArtCandidate>> _artCandidates(
@@ -670,7 +700,12 @@ class CardRecognizer {
     for (final layout in ArtLayout.values) {
       final crop = ArtCropper.cropArt(rectifiedBgr, layout);
       try {
-        final descriptor = ArtDescriptor.fromCrop(crop);
+        ArtDescriptor descriptor;
+        try {
+          descriptor = ArtDescriptor.fromCrop(crop);
+        } on ArtDescriptorUnavailable {
+          continue;
+        }
         for (final candidate in artIndex.topK(
           descriptor,
           k: ScannerConfig.kArtTopK,
@@ -691,7 +726,7 @@ class CardRecognizer {
   }
 
   List<ArtCandidate> _artCandidatesFromDescriptors(
-    List<ArtDescriptor> descriptors,
+    List<ArtDescriptor?> descriptors,
     ArtIndex artIndex,
   ) {
     if (descriptors.length != ArtLayout.values.length) {
@@ -703,9 +738,11 @@ class CardRecognizer {
     }
     final byId = <String, ArtCandidate>{};
     for (var i = 0; i < ArtLayout.values.length; i++) {
+      final descriptor = descriptors[i];
+      if (descriptor == null) continue;
       final layout = ArtLayout.values[i];
       for (final candidate in artIndex.topK(
-        descriptors[i],
+        descriptor,
         k: ScannerConfig.kArtTopK,
         layout: layout,
       )) {
@@ -718,53 +755,6 @@ class CardRecognizer {
     final candidates = byId.values.toList()
       ..sort((a, b) => b.similarity.compareTo(a.similarity));
     return candidates.take(ScannerConfig.kArtTopK).toList();
-  }
-
-  Future<ScanResult> _legacyFallbackUsingProvider(
-    cv.Mat fallbackRectifiedBgr,
-    Future<cv.Mat> Function()? provider,
-    Future<ParsedCardText> Function() ocr,
-    Future<List<CardModel>> Function(ParsedCardText parsed) resolveOcr,
-    Future<List<CardModel>> Function(Iterable<String> ids) cardsByIds,
-    Map<String, int> timings,
-  ) async {
-    final rectified = provider == null
-        ? fallbackRectifiedBgr
-        : await provider();
-    try {
-      return await _legacyFallback(
-        rectified,
-        ocr,
-        resolveOcr,
-        cardsByIds,
-        timings,
-      );
-    } finally {
-      if (!identical(rectified, fallbackRectifiedBgr)) rectified.dispose();
-    }
-  }
-
-  Future<ScanResult> _legacyFallback(
-    cv.Mat rectifiedBgr,
-    Future<ParsedCardText> Function() ocr,
-    Future<List<CardModel>> Function(ParsedCardText parsed) resolveOcr,
-    Future<List<CardModel>> Function(Iterable<String> ids) cardsByIds,
-    Map<String, int> timings,
-  ) async {
-    final sw = Stopwatch()..start();
-    final parsed = await ocr();
-    timings['ocr'] = sw.elapsedMilliseconds;
-    final candidates = await resolveOcr(parsed);
-    return recognize(
-      rectifiedBgr: rectifiedBgr,
-      parsed: parsed,
-      ocrCandidatesFuture: Future.value(candidates),
-      cardById: (id) async {
-        final matches = await cardsByIds([id]);
-        return matches.firstOrNull;
-      },
-      timingsMs: timings,
-    );
   }
 }
 

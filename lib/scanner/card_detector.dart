@@ -151,10 +151,7 @@ abstract final class CardDetector {
         'ok',
       );
 
-      // Phase 1 refinement: prefer a slightly larger card-shaped contour
-      // that fully contains the chosen quad (outer card edge rather than
-      // an inner border/frame). Area must be within [1.0, 1.25x] of the
-      // chosen quad and it must pass the same angle/side-ratio checks.
+      // Prefer a containing outer-card contour over a nested printed frame.
       final refinedQuad = _findOuterContour(src, wEff, hEff, quad);
       final finalQuad = refinedQuad ?? quad;
       final areaFracFinal = quadAreaFrac(finalQuad, wEff, hEff);
@@ -526,10 +523,9 @@ abstract final class CardDetector {
 
   static bool _shapeOk(List<cv.Point> q) => _anglesOk(q) && _sideRatiosOk(q);
 
-  /// Phase 1 refinement: looks for a slightly larger card-shaped contour
-  /// that fully contains [chosenQuad] (outer card edge rather than an inner
-  /// border/frame). Area must be within [1.0, 1.25x] of the chosen quad,
-  /// same aspect ratio bounds, and pass angle/side-ratio checks.
+  /// Looks for a larger card-shaped contour that fully contains [chosenQuad]
+  /// (outer card edge rather than an inner border/frame). The wider area
+  /// window allows refinement from an artwork/text box to the card outline.
   static List<cv.Point>? _findOuterContour(
     cv.Mat src,
     int w,
@@ -538,7 +534,8 @@ abstract final class CardDetector {
   ) {
     final chosenArea = quadAreaFrac(chosenQuad, w, h);
     final minAreaPx = chosenArea * 1.0 * (w * h);
-    final maxAreaPx = chosenArea * 1.25 * (w * h);
+    final maxAreaPx =
+        math.min(ScannerConfig.kMaxCardAreaFrac, chosenArea * 3.0) * (w * h);
 
     final blurred = cv.gaussianBlur(src, (5, 5), 0);
     List<cv.Point>? result;

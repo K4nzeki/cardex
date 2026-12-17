@@ -10,6 +10,7 @@ import 'art_descriptor.dart';
 import 'card_detector.dart';
 import 'card_rectifier.dart';
 import 'scanner_config.dart';
+import 'scanner_frame_transform.dart';
 
 /// Live-detection worker (JOB 9.3): runs detection off the UI thread
 /// in a long-lived isolate. The screen sends Y-plane frames via
@@ -51,7 +52,7 @@ class ScannerWorker {
   /// Computes the upside-down descriptor only when the upright match
   /// is not decisive. The original, full-resolution still is never
   /// decoded again.
-  static Future<List<Map<String, Uint8List>>> processArt180(
+  static Future<List<Map<String, Uint8List>?>> processArt180(
     Uint8List matchJpeg,
   ) {
     final transferable = TransferableTypedData.fromList([matchJpeg]);
@@ -75,7 +76,7 @@ class ScannerWorker {
   /// Uses the worker's cached decoded still. The full-resolution image
   /// is decoded once; this second orientation only rotates the small
   /// matching warp retained by the worker.
-  Future<List<Map<String, Uint8List>>> processArt180Cached() async {
+  Future<List<Map<String, Uint8List>?>> processArt180Cached() async {
     final response = await _request({'op': 'art180'});
     return _descriptorMaps(response['descriptors']);
   }
@@ -182,13 +183,15 @@ class ScannerWorker {
     return completer.future;
   }
 
-  static List<Map<String, Uint8List>> _descriptorMaps(Object? raw) {
+  static List<Map<String, Uint8List>?> _descriptorMaps(Object? raw) {
     if (raw is! List) {
       throw StateError('still worker returned no descriptors');
     }
     return [
       for (final entry in raw)
-        if (entry is Map)
+        if (entry == null)
+          null
+        else if (entry is Map)
           entry.cast<String, Uint8List>()
         else
           throw StateError('still worker returned an invalid descriptor'),
@@ -202,12 +205,14 @@ class ScannerWorker {
     void Function(cv.Mat still, List<cv.Point> quad, cv.Mat art)? onPrepared,
   }) {
     final timings = <String, int>{};
+    final total = Stopwatch()..start();
     var stage = Stopwatch()..start();
     final encoded = transferable.materialize().asUint8List();
     final still = cv.imdecode(encoded, cv.IMREAD_COLOR);
     timings['decode'] = stage.elapsedMilliseconds;
     if (still.isEmpty) {
       still.dispose();
+      timings['total'] = total.elapsedMilliseconds;
       return {
         'detected': false,
         'reason': 'still image decode failed',
@@ -339,6 +344,7 @@ class ScannerWorker {
       }
       return result;
     } finally {
+      timings['total'] = total.elapsedMilliseconds;
       for (final point in quad ?? const <cv.Point>[]) {
         if (!preserveSource) point.dispose();
       }
@@ -350,10 +356,22 @@ class ScannerWorker {
     }
   }
 
-  static List<Map<String, Uint8List>> _descriptorsFor(cv.Mat rectified) {
+  static List<Map<String, Uint8List>?> _descriptorsFor(cv.Mat rectified) {
     return [
-      for (final layout in ArtLayout.values) _descriptorMap(rectified, layout),
+      for (final layout in ArtLayout.values)
+        _descriptorMapOrNull(rectified, layout),
     ];
+  }
+
+  static Map<String, Uint8List>? _descriptorMapOrNull(
+    cv.Mat rectified,
+    ArtLayout layout,
+  ) {
+    try {
+      return _descriptorMap(rectified, layout);
+    } on ArtDescriptorUnavailable {
+      return null;
+    }
   }
 
   static Map<String, Uint8List> _descriptorMap(
@@ -465,6 +483,7 @@ class ScannerWorker {
     required int width,
     required int height,
     required int rowStride,
+    required int rotationDegrees,
     required void Function(Map<String, Object?> result) onResult,
   }) {
     if (_busy || _dead) return false;
@@ -475,6 +494,7 @@ class ScannerWorker {
       'w': width,
       'h': height,
       'stride': rowStride,
+      'rotation': rotationDegrees,
       'reply': _responses.sendPort,
     });
     // Watchdog: if no reply in 2s the worker is wedged/dead; clear
@@ -629,11 +649,29 @@ class ScannerWorker {
       final w = msg['w'] as int;
       final h = msg['h'] as int;
       final stride = msg['stride'] as int;
+      final rotation = msg['rotation'] as int? ?? 0;
       try {
         // Lazy import keeps isolate startup cheap and isolates the
         // FFI load to first frame.
-        final result = _detectInIsolate(y, w, h, stride);
-        reply.send(result);
+        final frame = ScannerFrameTransform.rotateYPlane(
+          bytes: y,
+          width: w,
+          height: h,
+          rowStride: stride,
+          rotationDegrees: rotation,
+        );
+        final result = _detectInIsolate(
+          frame.bytes,
+          frame.width,
+          frame.height,
+          frame.width,
+        );
+        reply.send({
+          ...result,
+          'sourceW': w,
+          'sourceH': h,
+          'rotation': rotation,
+        });
       } catch (e) {
         reply.send({'error': e.toString()});
       }

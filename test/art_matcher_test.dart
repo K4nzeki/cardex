@@ -53,17 +53,11 @@ void main() {
     );
     final rectified = cv.Mat.zeros(352, 252, cv.MatType.CV_8UC3);
     var orientation180Calls = 0;
-    var legacyWarpCalls = 0;
     var ocrCalls = 0;
     try {
       final result = await CardRecognizer(fingerprintIndex).recognizeArtwork(
         rectifiedBgr: rectified,
-        legacyRectifiedBgr: rectified,
         artIndex: artIndex,
-        legacyRectifiedBgrProvider: () async {
-          legacyWarpCalls++;
-          return cv.Mat.zeros(352, 252, cv.MatType.CV_8UC3);
-        },
         cardsByIds: (_) async => [_card('winner')],
         ocr: () async {
           ocrCalls++;
@@ -80,14 +74,13 @@ void main() {
       expect(result.result.best?.id, 'winner');
       expect(result.result.confidence, ScanConfidence.high);
       expect(orientation180Calls, 0);
-      expect(legacyWarpCalls, 0);
       expect(ocrCalls, 0);
     } finally {
       rectified.dispose();
     }
   });
 
-  test('tie resolves exactly one card with exact number and total', () async {
+  test('tie resolves only with an exact collector number and set', () async {
     final evaluation = ArtMatcher.evaluate(
       candidates0: [_candidate('a', 0.90), _candidate('b', 0.89)],
       candidates180: const [],
@@ -95,7 +88,7 @@ void main() {
     final result = await ArtMatcher.resolve(
       evaluation: evaluation,
       cards: [_card('a'), _card('b')],
-      ocr: () async => const ParsedCardText(number: '25', printedTotal: 100),
+      ocr: () async => const ParsedCardText(number: '25', setCode: 'TST'),
       resolveOcr: (_) async => [_card('a')],
     );
     expect(evaluation.decision, ArtDecision.tie);
@@ -118,7 +111,7 @@ void main() {
     expect(result.alternatives.map((c) => c.id), ['a', 'b']);
   });
 
-  test('OCR number with a different printed total is rejected', () async {
+  test('number without a matching set cannot resolve an art tie', () async {
     final evaluation = ArtMatcher.evaluate(
       candidates0: [_candidate('a', 0.90), _candidate('b', 0.89)],
       candidates180: const [],
@@ -126,11 +119,85 @@ void main() {
     final result = await ArtMatcher.resolve(
       evaluation: evaluation,
       cards: [_card('a'), _card('b')],
-      ocr: () async => const ParsedCardText(number: '25', printedTotal: 101),
+      ocr: () async => const ParsedCardText(number: '25'),
       resolveOcr: (_) async => [_card('a')],
     );
     expect(result.best, isNull);
   });
+
+  test('equal orientation scores retain a decisive strong card', () {
+    final evaluation = ArtMatcher.evaluate(
+      candidates0: [_candidate('winner', 0.96), _candidate('other', 0.70)],
+      candidates180: [_candidate('winner', 0.96), _candidate('other', 0.70)],
+    );
+
+    expect(evaluation.decision, ArtDecision.high);
+    expect(evaluation.best?.cardId, 'winner');
+  });
+
+  test(
+    'OCR reranks only art candidates and cannot add unrelated cards',
+    () async {
+      final evaluation = ArtMatcher.evaluate(
+        candidates0: [
+          _candidate('art-first', 0.91),
+          _candidate('ocr-match', 0.90),
+        ],
+        candidates180: const [],
+      );
+      final result = await ArtMatcher.resolve(
+        evaluation: evaluation,
+        cards: [
+          _card('art-first', normalizedNumber: '11'),
+          _card('ocr-match'),
+        ],
+        ocr: () async => const ParsedCardText(
+          number: '25',
+          setCode: 'TST',
+          nameGuess: 'pokemon',
+        ),
+        resolveOcr: (_) async => [_card('ocr-match'), _card('unrelated')],
+      );
+
+      expect(result.best?.id, 'ocr-match');
+      expect(result.alternatives.map((card) => card.id), [
+        'ocr-match',
+        'art-first',
+      ]);
+      expect(
+        result.alternatives.any((card) => card.id == 'unrelated'),
+        isFalse,
+      );
+    },
+  );
+
+  test(
+    'unresolved identical artwork remains a choice, not a selection',
+    () async {
+      final evaluation = ArtMatcher.evaluate(
+        candidates0: [
+          _candidate('reprint-a', 0.95),
+          _candidate('reprint-b', 0.95),
+        ],
+        candidates180: [
+          _candidate('reprint-a', 0.95),
+          _candidate('reprint-b', 0.95),
+        ],
+      );
+      final result = await ArtMatcher.resolve(
+        evaluation: evaluation,
+        cards: [_card('reprint-a'), _card('reprint-b')],
+        ocr: () async => const ParsedCardText(),
+        resolveOcr: (_) async => const [],
+      );
+
+      expect(result.best, isNull);
+      expect(result.alternatives.map((card) => card.id), [
+        'reprint-a',
+        'reprint-b',
+      ]);
+    },
+  );
 
   test('missing art file falls back without a pre-selected card', () {
     final index = ArtIndex.empty();

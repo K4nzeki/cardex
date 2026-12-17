@@ -34,7 +34,7 @@ abstract final class ScannerConfig {
 
   /// Maximum card area as a fraction of the frame (fully-in-frame gate).
   /// Prompt: 85%.
-  static const double kMaxCardAreaFrac = 0.85;
+  static const double kMaxCardAreaFrac = 0.95;
 
   /// approxPolyDP epsilon as a fraction of contour perimeter. Prompt: 2–3%.
   static const double kApproxPolyEpsilonFrac = 0.025;
@@ -54,7 +54,7 @@ abstract final class ScannerConfig {
   static const double kMaxSideRatio = 1.65;
 
   /// Full-card margin for auto-crop (outward expansion in fractions).
-  static const double kFullCardMargin = 0.02;
+  static const double kFullCardMargin = 0.04;
 
   /// Minimum contour area fraction for the min-area-rect fallback.
   /// Used only when no approxPoly quad passes; keeps phone-edge and
@@ -174,6 +174,8 @@ abstract final class ScannerConfig {
   static const double kArtClaheClip = 2.0;
   static const int kArtClaheTile = 8;
   static const int kArtGlareThreshold = 250;
+  static const String kArtLabEncoding = 'opencv_8bit_raw';
+  static const String kArtEmptyColorBinFill = 'nearest_valid';
 
   /// Similarity weights. The 48x48 hash is the primary evidence; Lab
   /// colour prevents near-identical layouts from selecting the wrong art.
@@ -188,7 +190,8 @@ abstract final class ScannerConfig {
   static const double kArtMargin = 0.060;
   static const double kArtOrientGap = 0.010;
   static const double kArtTieBand = 0.020;
-  static const double kRectifyShrink = 0.010;
+  static const double kRectifyShrink = 0.0;
+  static const int kArtVersion = 2;
 
   /// Number of art candidates kept for tie resolution/fallback.
   static const int kArtTopK = 30;

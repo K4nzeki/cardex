@@ -174,6 +174,14 @@ void main() {
     expect(c.isLowConfidence, isFalse);
   });
 
+  test('Scan again re-arms high-confidence results without saving', () {
+    final c = _lockedController();
+    c.onEvent(const RecognitionDone(lowConfidence: false));
+    expect(c.state, ScanState.showingResult);
+    c.onEvent(const ScanAgainRequested());
+    expect(c.state, ScanState.searching);
+  });
+
   test('still-check failures retry twice then show hint and search', () {
     final c2 = ScanController();
     c2.onEvent(FrameAnalyzed(_obs()));

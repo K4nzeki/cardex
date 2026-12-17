@@ -4,6 +4,15 @@ import 'package:opencv_dart/opencv_dart.dart' as cv;
 
 import 'scanner_config.dart';
 
+final class ArtDescriptorUnavailable implements Exception {
+  final String message;
+
+  const ArtDescriptorUnavailable(this.message);
+
+  @override
+  String toString() => message;
+}
+
 class ArtDescriptor {
   final Uint8List phash;
   final Uint8List dhash;
@@ -37,22 +46,7 @@ class ArtDescriptor {
       tileGridSize: (ScannerConfig.kArtClaheTile, ScannerConfig.kArtClaheTile),
     );
     try {
-      final normalized = clahe.apply(gray);
-      try {
-        // Inpaint saturated glare so holo/sleeve highlights do not
-        // dominate the pHash/dHash. No-op when nothing is saturated.
-        final mask = _glareMask(cropBgr);
-        try {
-          if (cv.countNonZero(mask) == 0) return normalized;
-          final inpainted = cv.inpaint(normalized, mask, 3, cv.INPAINT_TELEA);
-          normalized.dispose();
-          return inpainted;
-        } finally {
-          mask.dispose();
-        }
-      } catch (_) {
-        return normalized;
-      }
+      return clahe.apply(gray);
     } finally {
       clahe.dispose();
       gray.dispose();
@@ -72,11 +66,18 @@ class ArtDescriptor {
     final float = resized.convertTo(cv.MatType.CV_32FC1);
     final spectrum = cv.dct(float);
     try {
-      final values = spectrum.toList();
+      final bytes = spectrum.data;
+      final values = Float32List.view(
+        bytes.buffer,
+        bytes.offsetInBytes,
+        spectrum.total,
+      );
       final coefficients = <double>[];
       for (var row = 0; row < ScannerConfig.kArtPhashBlock; row++) {
         for (var col = 0; col < ScannerConfig.kArtPhashBlock; col++) {
-          coefficients.add(values[row][col].toDouble());
+          coefficients.add(
+            values[row * ScannerConfig.kArtPhashSize + col].toDouble(),
+          );
         }
       }
       final informative = coefficients.sublist(1, 64);
@@ -100,12 +101,15 @@ class ArtDescriptor {
       ScannerConfig.kArtDhashHeight,
     ), interpolation: cv.INTER_AREA);
     try {
-      final rows = resized.toList();
+      final values = resized.data;
       final bits = Uint8List(64);
       var bit = 0;
-      for (final row in rows) {
+      for (var row = 0; row < ScannerConfig.kArtDhashHeight; row++) {
+        final rowStart = row * ScannerConfig.kArtDhashWidth;
         for (var col = 0; col < ScannerConfig.kArtDhashWidth - 1; col++) {
-          bits[bit++] = row[col] > row[col + 1] ? 1 : 0;
+          bits[bit++] = values[rowStart + col] > values[rowStart + col + 1]
+              ? 1
+              : 0;
         }
       }
       return _packBits(bits);
@@ -119,65 +123,109 @@ class ArtDescriptor {
   /// OpenCV's 8-bit `BGR2Lab` already returns L, a, b in 0–255.
   /// We store those raw bytes directly (no double-transform).
   static Uint8List _colorLayout(cv.Mat bgr, cv.Mat lab) {
-    final bgrRows = bgr.toList();
-    final labRows = lab.toList();
-    final h = bgr.height;
-    final w = bgr.width;
-    final maskValues = <double>[];
-    final labValues = <double>[];
-    for (var y = 0; y < h; y++) {
-      final bgrRow = bgrRows[y];
-      final labRow = labRows[y];
-      for (var x = 0; x < w; x++) {
-        final pixel = x * 3;
-        final glare =
-            bgrRow[pixel] >= ScannerConfig.kArtGlareThreshold &&
-            bgrRow[pixel + 1] >= ScannerConfig.kArtGlareThreshold &&
-            bgrRow[pixel + 2] >= ScannerConfig.kArtGlareThreshold;
-        final valid = glare ? 0.0 : 1.0;
-        maskValues.addAll([valid, valid, valid]);
-        labValues.addAll([
-          labRow[pixel].toDouble(),
-          labRow[pixel + 1].toDouble(),
-          labRow[pixel + 2].toDouble(),
-        ]);
-      }
-    }
-    final mask = cv.Mat.fromList(h, w, cv.MatType.CV_32FC3, maskValues);
-    final labFloat = cv.Mat.fromList(h, w, cv.MatType.CV_32FC3, labValues);
-    final masked = cv.multiply(labFloat, mask);
-    final weighted = cv.resize(masked, (
-      ScannerConfig.kArtColorWidth,
-      ScannerConfig.kArtColorHeight,
-    ), interpolation: cv.INTER_AREA);
-    final denominator = cv.resize(mask, (
-      ScannerConfig.kArtColorWidth,
-      ScannerConfig.kArtColorHeight,
-    ), interpolation: cv.INTER_AREA);
-    final color = cv.divide(weighted, denominator);
+    cv.Mat? glare;
+    cv.Mat? valid;
+    cv.Mat? validBgr;
+    cv.Mat? validFloat;
+    cv.Mat? labFloat;
+    cv.Mat? masked;
+    cv.Mat? weighted;
+    cv.Mat? denominator;
+    cv.Mat? color;
     try {
-      final colorRows = color.toList();
+      final glareMask = _glareMask(bgr);
+      glare = glareMask;
+      final validMask = cv.bitwiseNOT(glareMask);
+      valid = validMask;
+      final validColor = cv.cvtColor(validMask, cv.COLOR_GRAY2BGR);
+      validBgr = validColor;
+      final valid32 = validColor.convertTo(cv.MatType.CV_32FC3, alpha: 1 / 255);
+      validFloat = valid32;
+      final lab32 = lab.convertTo(cv.MatType.CV_32FC3);
+      labFloat = lab32;
+      final maskedLab = cv.multiply(lab32, valid32);
+      masked = maskedLab;
+      final weightedMat = cv.resize(maskedLab, (
+        ScannerConfig.kArtColorWidth,
+        ScannerConfig.kArtColorHeight,
+      ), interpolation: cv.INTER_AREA);
+      weighted = weightedMat;
+      final denominatorMat = cv.resize(valid32, (
+        ScannerConfig.kArtColorWidth,
+        ScannerConfig.kArtColorHeight,
+      ), interpolation: cv.INTER_AREA);
+      denominator = denominatorMat;
+      final colorMat = cv.divide(weightedMat, denominatorMat);
+      color = colorMat;
+      final colorData = _floatData(colorMat);
+      final denominatorData = _floatData(denominatorMat);
+      final bins = List<List<double>?>.filled(
+        ScannerConfig.kArtColorWidth * ScannerConfig.kArtColorHeight,
+        null,
+      );
+      for (var i = 0; i < bins.length; i++) {
+        final offset = i * 3;
+        if (denominatorData[offset] > 1e-6) {
+          bins[i] = [
+            colorData[offset],
+            colorData[offset + 1],
+            colorData[offset + 2],
+          ];
+        }
+      }
+      if (bins.every((bin) => bin == null)) {
+        throw const ArtDescriptorUnavailable(
+          'art crop is entirely masked by glare',
+        );
+      }
+
       final result = Uint8List(48);
       var out = 0;
-      for (final row in colorRows) {
-        for (var channel = 0; channel < row.length; channel += 3) {
-          if (row[channel] <= 1e-6) {
-            throw StateError('art crop bin is entirely glare');
-          }
-          result[out++] = row[channel].round().clamp(0, 255);
-          result[out++] = row[channel + 1].round().clamp(0, 255);
-          result[out++] = row[channel + 2].round().clamp(0, 255);
+      for (var i = 0; i < bins.length; i++) {
+        final bin = bins[i] ?? _nearestColorBin(bins, i);
+        for (final channel in bin) {
+          result[out++] = channel.round().clamp(0, 255);
         }
       }
       return result;
     } finally {
-      color.dispose();
-      denominator.dispose();
-      weighted.dispose();
-      masked.dispose();
-      labFloat.dispose();
-      mask.dispose();
+      color?.dispose();
+      denominator?.dispose();
+      weighted?.dispose();
+      masked?.dispose();
+      labFloat?.dispose();
+      validFloat?.dispose();
+      validBgr?.dispose();
+      valid?.dispose();
+      glare?.dispose();
     }
+  }
+
+  static Float32List _floatData(cv.Mat mat) {
+    final bytes = mat.data;
+    return Float32List.view(
+      bytes.buffer,
+      bytes.offsetInBytes,
+      mat.total * mat.channels,
+    );
+  }
+
+  static List<double> _nearestColorBin(List<List<double>?> bins, int index) {
+    final width = ScannerConfig.kArtColorWidth;
+    final x = index % width;
+    final y = index ~/ width;
+    var bestDistance = width + ScannerConfig.kArtColorHeight;
+    List<double>? nearest;
+    for (var i = 0; i < bins.length; i++) {
+      final candidate = bins[i];
+      if (candidate == null) continue;
+      final distance = (x - i % width).abs() + (y - i ~/ width).abs();
+      if (distance < bestDistance) {
+        bestDistance = distance;
+        nearest = candidate;
+      }
+    }
+    return nearest!;
   }
 
   static Uint8List _packBits(Uint8List bits) {

@@ -26,19 +26,21 @@ ART_CONFIG = {
     "dhashHeight": 8,
     "colorWidth": 4,
     "colorHeight": 4,
+    "emptyColorBinFill": "nearest_valid",
     "claheClip": 2.0,
     "claheTile": 8,
     "glareThreshold": 250,
+    "labEncoding": "opencv_8bit_raw",
     "hashSimilarityWeight": 0.70,
     "colorSimilarityWeight": 0.30,
     "artMinSimilarity": 0.86,
     "artMargin": 0.060,
     "orientGap": 0.010,
     "artTieBand": 0.020,
-    "rectifyShrink": 0.010,
+    "rectifyShrink": 0.0,
 }
 
-ART_VERSION = "1"
+ART_VERSION = "2"
 _SAFE_ID = re.compile(r"[^A-Za-z0-9._-]")
 _FULL_ART = (
     "illustration rare",
@@ -146,9 +148,26 @@ def descriptor_bytes(crop: np.ndarray) -> tuple[bytes, bytes, bytes]:
         (ART_CONFIG["colorWidth"], ART_CONFIG["colorHeight"]),
         interpolation=cv2.INTER_AREA,
     )
-    if np.any(denominator <= 1e-6):
-        raise ValueError("art crop bin is entirely glare")
-    color = weighted / denominator[..., None]
+    color = np.zeros_like(weighted)
+    np.divide(
+        weighted,
+        denominator[..., None],
+        out=color,
+        where=denominator[..., None] > 1e-6,
+    )
+    valid_bins = np.argwhere(denominator > 1e-6)
+    if not len(valid_bins):
+        raise ValueError("art crop is entirely masked by glare")
+    for y, x in np.argwhere(denominator <= 1e-6):
+        nearest = min(
+            valid_bins,
+            key=lambda point: (
+                abs(int(point[0]) - int(y)) + abs(int(point[1]) - int(x)),
+                int(point[0]),
+                int(point[1]),
+            ),
+        )
+        color[y, x] = color[nearest[0], nearest[1]]
     channels = np.empty((4, 4, 3), dtype=np.uint8)
     channels[..., 0] = np.clip(np.rint(color[..., 0]), 0, 255)
     channels[..., 1] = np.clip(np.rint(color[..., 1]), 0, 255)
@@ -219,9 +238,10 @@ def build(args: argparse.Namespace) -> None:
 
     output = Path(args.output)
     output.parent.mkdir(parents=True, exist_ok=True)
-    if output.exists():
-        output.unlink()
-    conn = sqlite3.connect(output)
+    temporary_output = output.with_name(f"{output.stem}.tmp{output.suffix}")
+    if temporary_output.exists():
+        temporary_output.unlink()
+    conn = sqlite3.connect(temporary_output)
     _create_schema(conn)
     conn.execute("BEGIN")
     missing = []
@@ -251,10 +271,21 @@ def build(args: argparse.Namespace) -> None:
     conn.commit()
     conn.execute("VACUUM")
     conn.close()
+    check = sqlite3.connect(temporary_output)
+    try:
+        integrity = check.execute("PRAGMA integrity_check").fetchone()[0]
+        if integrity != "ok":
+            raise RuntimeError(f"art database integrity check failed: {integrity}")
+    finally:
+        check.close()
+    os.replace(temporary_output, output)
 
-    report_dir = Path(args.images_dir).parent
-    report_dir.mkdir(parents=True, exist_ok=True)
-    report_path = report_dir / "art_report.txt"
+    report_path = (
+        Path(args.report)
+        if args.report
+        else output.with_name(f"{output.stem}_report.txt")
+    )
+    report_path.parent.mkdir(parents=True, exist_ok=True)
     report_path.write_text(
         "\n".join(
             [
@@ -268,7 +299,9 @@ def build(args: argparse.Namespace) -> None:
         encoding="utf-8",
     )
     version_path = output.with_suffix(".version")
-    version_path.write_text(ART_VERSION + "\n", encoding="utf-8")
+    temporary_version = version_path.with_name(f"{version_path.name}.tmp")
+    temporary_version.write_text(ART_VERSION + "\n", encoding="utf-8")
+    os.replace(temporary_version, version_path)
     size = output.stat().st_size
     print(f"rows={complete} cards_without_art={len(rows) - complete}")
     print(f"file_size_mb={size / 1_000_000:.3f}")
@@ -281,6 +314,7 @@ def main() -> None:
     parser.add_argument("--catalog", default="assets/database/card_catalog.db")
     parser.add_argument("--images-dir", default="tools/out/card_images")
     parser.add_argument("--output", default="assets/database/card_art.db")
+    parser.add_argument("--report", default=None)
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--limit", type=int, default=0)
     args = parser.parse_args()

@@ -174,7 +174,7 @@ class ScanController {
         }
         return ScanCommand.none;
       case ScanAgainRequested():
-        if (_state == ScanState.showingResult && _lowConfidence) {
+        if (_state == ScanState.showingResult) {
           _resetToSearching();
         }
         return ScanCommand.none;

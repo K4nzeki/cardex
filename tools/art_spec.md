@@ -34,15 +34,16 @@ Coordinates are converted with `floor(x0 * width)` and `ceil(x1 * width)`
 ## Photo normalisation
 
 Convert BGR to grayscale and apply CLAHE with `clipLimit=2.0`,
-`tileGridSize=(8,8)`. Reference images and phone photos use identical
-normalisation. The colour layout uses Lab (`BGR2Lab`) because Lab is
-perceptually closer to human colour distance than HSV and has stable
-byte-scale channels.
+`tileGridSize=(8,8)`. Do not inpaint the grayscale image: reference and
+query hashing use the same CLAHE-only preprocessing. The colour layout
+uses Lab (`BGR2Lab`) because Lab is perceptually closer to human colour
+distance than HSV and has stable byte-scale channels.
 
 Pixels with all BGR channels `>= 250` are glare pixels. They are excluded
-from Lab colour-layout bins. If a bin has no valid pixels, it uses the
-mean of the nearest valid bins; if the whole crop is masked, the descriptor
-is rejected.
+from Lab colour-layout bins. If a 4x4 bin has no valid pixels, copy the
+mean of the nearest valid bin using Manhattan distance (ties go to the
+first bin in row-major order). If the whole crop is masked, reject the
+descriptor; callers must fall back to OCR rather than fail the scan.
 
 ## Descriptor
 
@@ -79,7 +80,7 @@ and colour descriptor.
 `art(card_id TEXT PRIMARY KEY, layout INTEGER, phash BLOB, dhash BLOB,
 color BLOB, kp BLOB, desc BLOB)`.
 
-`meta(key TEXT, value TEXT)` contains `version=1` and
+`meta(key TEXT, value TEXT)` contains `version=2` and
 `art_config=<JSON>` with the exact constants below.
 
 ## Configuration
@@ -94,15 +95,19 @@ color BLOB, kp BLOB, desc BLOB)`.
   "dhashHeight": 8,
   "colorWidth": 4,
   "colorHeight": 4,
+  "emptyColorBinFill": "nearest_valid",
   "claheClip": 2.0,
   "claheTile": 8,
   "glareThreshold": 250,
+  "glareInpaintRadius": 3,
+  "glareInpaintMethod": "telea",
+  "labEncoding": "opencv_8bit_raw",
   "hashSimilarityWeight": 0.70,
   "colorSimilarityWeight": 0.30,
   "artMinSimilarity": 0.86,
   "artMargin": 0.060,
   "orientGap": 0.010,
   "artTieBand": 0.020,
-  "rectifyShrink": 0.010
+  "rectifyShrink": 0.0
 }
 ```

@@ -2,7 +2,6 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:isolate';
-import 'dart:math' as math;
 
 import 'package:camera/camera.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
@@ -29,12 +28,11 @@ import '../scanner/fingerprint.dart';
 import '../scanner/fingerprint_index.dart';
 import '../scanner/scan_controller.dart';
 import '../scanner/scanner_config.dart';
+import '../scanner/scanner_frame_transform.dart';
 import '../scanner/scan_diagnostics.dart';
 import '../scanner/scan_save_guard.dart';
 import '../scanner/scanner_worker.dart';
 import '../database/database_service.dart';
-import '../services/pricing_service.dart';
-import '../widgets/card_face.dart';
 import 'add_card_screen.dart';
 import 'scanner_widgets.dart';
 
@@ -53,6 +51,8 @@ class _ScannerScreenState extends State<ScannerScreen>
   CameraDescription? _controllerDescription;
   bool _initializing = true;
   String? _initError;
+  bool _indexLoading = true;
+  String? _indexLoadError;
   final ScanController _scan = ScanController();
   ScannerWorker? _worker;
   FingerprintIndex? _index;
@@ -71,18 +71,18 @@ class _ScannerScreenState extends State<ScannerScreen>
   DetectionResult? _lastDetection;
   int _frameCounter = 0;
   int _detectLogCounter = 0;
+  String _lastFrameLogInfo = 'frame orientation unavailable';
   int _missCounter = 0;
   bool _torchOn = false;
   bool _showDebug = false;
   bool _capturing = false;
   bool _flashGreen = false;
   String? _hint;
+  String? _captureFailureHint;
   ArtRecognitionResult? _activeArtResult;
   bool _showMatchPanel = false;
-  double? _panelMarketUsd;
-  bool _panelPriceLoading = false;
-  bool _scanNextSaving = false;
-  bool _scanNextSaved = false;
+  CardModel? _selectedCard;
+  bool _confirmingMatch = false;
   Uint8List? _capturedRectifiedBytes;
   Future<void> Function()? _pendingDiagnostics;
   int _lastMatchElapsedMs = 0;
@@ -174,9 +174,13 @@ class _ScannerScreenState extends State<ScannerScreen>
       final db = await CardCatalogDatabase.instance.database;
       _index = await FingerprintIndex.load(db);
       _artIndex = await ArtIndex.load();
-    } catch (_) {
-      _index = null; // OCR-only recognition still works
+    } catch (error) {
+      print('[CardexScan] scanner indexes failed to load: $error');
       _artIndex = null;
+      _indexLoadError = error.toString();
+    } finally {
+      _indexLoading = false;
+      if (mounted) setState(() {});
     }
   }
 
@@ -199,6 +203,15 @@ class _ScannerScreenState extends State<ScannerScreen>
     final height = image.height;
     final stride = plane.bytesPerRow;
     final y = plane.bytes;
+    final description = _controllerDescription;
+    final rotationDegrees = description == null
+        ? 0
+        : ScannerFrameTransform.rotationDegrees(
+            sensorOrientation: description.sensorOrientation,
+            deviceOrientation: _controller?.value.deviceOrientation ??
+                DeviceOrientation.portraitUp,
+            lensDirection: description.lensDirection,
+          );
 
     final worker = _worker;
     if (worker == null || worker.busy) {
@@ -207,42 +220,28 @@ class _ScannerScreenState extends State<ScannerScreen>
       // stuck. The worker picks up the next submitted frame.
       return;
     }
-    // Ship the full Y plane (tight, stride-packed). Dart box-average
-    // downsampling here costs milliseconds of UI-isolate looping per
-    // frame in debug and stalls the preview; CardDetector already
-    // downscales to kLiveAnalysisWidth with cv.resize (native,
-    // INTER_AREA) inside the worker isolate.
-    final tight = _tightenYPlane(y, width, height, stride);
-    final transferable = TransferableTypedData.fromList([tight]);
+    // Rotation and stride removal happen in the worker, keeping the
+    // full-frame pixel loops off the UI isolate.
+    final transferable = TransferableTypedData.fromList([y]);
     worker.submitFrame(
       yPlane: transferable,
       width: width,
       height: height,
-      rowStride: width,
+      rowStride: stride,
+      rotationDegrees: rotationDegrees,
       onResult: _onWorkerResult,
     );
-  }
-
-  /// Stride-aware tight copy of the Y plane (row-packing only);
-  /// no resampling \u2014 detection downscales natively (see above).
-  static Uint8List _tightenYPlane(
-    Uint8List src,
-    int width,
-    int height,
-    int stride,
-  ) {
-    if (stride == width) return src;
-    final tight = Uint8List(width * height);
-    for (var r = 0; r < height; r++) {
-      tight.setRange(r * width, (r + 1) * width, src, r * stride);
-    }
-    return tight;
   }
 
   String? _lastDiag;
 
   void _onWorkerResult(Map<String, Object?> msg) {
     if (!mounted) return;
+    final sensorOrientation = _controllerDescription?.sensorOrientation;
+    _lastFrameLogInfo =
+        'source=${msg['sourceW']}x${msg['sourceH']} '
+        'sensor=$sensorOrientation rotation=${msg['rotation']} '
+        'analysis=${msg['w']}x${msg['h']}';
     if (msg['found'] != true) {
       _lastDiag = msg['diag'] as String?;
       _missCounter++;
@@ -306,10 +305,18 @@ class _ScannerScreenState extends State<ScannerScreen>
     _detectLogCounter++;
     if (_detectLogCounter % 20 == 1) {
       if (det == null) {
-        print('[CardexScan] frame: no quad detected (${_lastDiag ?? 'n/a'})');
-      } else {
         print(
-          '[CardexScan] frame: found passes=${det.passesGates} '
+          '[CardexScan] frame: $_lastFrameLogInfo no quad detected '
+          '(${_lastDiag ?? 'n/a'})',
+        );
+      } else {
+        final quad = det.quad
+            .map((point) =>
+                '(${point.x.toStringAsFixed(3)},${point.y.toStringAsFixed(3)})')
+            .join(' ');
+        print(
+          '[CardexScan] frame: $_lastFrameLogInfo '
+          'quad=$quad found passes=${det.passesGates} '
           'sharp=${det.sharpness.toStringAsFixed(0)} '
           'luma=${det.meanLuma.toStringAsFixed(1)} '
           'glare=${det.glareFrac.toStringAsFixed(4)} '
@@ -340,15 +347,18 @@ class _ScannerScreenState extends State<ScannerScreen>
         previewFingerprint: null,
       );
     }
-    final cmd = _scan.onEvent(FrameAnalyzed(obs));
-    final newHint = _scan.showSteadyHint
+    final cmd = _indexLoading || _indexLoadError != null
+        ? ScanCommand.none
+        : _scan.onEvent(FrameAnalyzed(obs));
+    final newHint = _captureFailureHint ??
+        (_scan.showSteadyHint
         ? 'Hold the card steady'
         : (det == null
               ? 'Point the camera at a card'
               : det.passesGates
               ? 'Keep holding…'
               : (det.toObservation(null).firstFailingGate() ??
-                    'Align the card in the frame'));
+                    'Align the card in the frame')));
     // The quad painter needs a frame on EVERY detection — the card
     // moves continuously. The previous "rebuild only on hint/state/
     // progress change" rule froze the overlay at the first quad
@@ -364,7 +374,10 @@ class _ScannerScreenState extends State<ScannerScreen>
 
   Future<void> _captureStill(DetectionResult? det) async {
     final c = _controller;
-    if (c == null || _capturing) return;
+    if (c == null || _capturing || _indexLoading || _indexLoadError != null) {
+      return;
+    }
+    _captureFailureHint = null;
     _capturing = true;
     try {
       // Focus once on the card center before capture (JOB 9.3).
@@ -395,7 +408,9 @@ class _ScannerScreenState extends State<ScannerScreen>
       if (result == null) {
         // Still re-check failed: retry via state machine rules.
         _scan.onEvent(const StillCheckFailed());
-        setState(() => _hint = 'Hold the card steady');
+        setState(
+          () => _hint = _captureFailureHint ?? 'Could not recognize this capture',
+        );
         await _startStream();
         return;
       }
@@ -403,38 +418,38 @@ class _ScannerScreenState extends State<ScannerScreen>
       _scan.onEvent(
         RecognitionDone(lowConfidence: result.confidence == ScanConfidence.low),
       );
-      if (result.best != null) {
-        setState(() {
-          _activeArtResult = artResult;
-          _showMatchPanel = true;
-          _scanNextSaving = false;
-          _scanNextSaved = false;
-          _panelMarketUsd = null;
-          _panelPriceLoading = true;
-        });
-        final timings = result.timingsMs;
-        print(
-          '[CardexScan] timings: '
-          'decode=${timings['decode'] ?? 0}ms '
-          'detect=${timings['detect'] ?? 0}ms '
-          'warp=${timings['warp'] ?? 0}ms '
-          'match=${_lastMatchElapsedMs}ms '
-          'ocr=${timings['ocr'] ?? 0}ms '
-          'toResult=${toResult.elapsedMilliseconds}ms',
-        );
-        final diagnostics = _pendingDiagnostics;
-        _pendingDiagnostics = null;
-        if (diagnostics != null) unawaited(diagnostics());
-        unawaited(_loadPanelPrice(result.best!));
-        return;
-      }
-      await _showResultSheet(result);
-      await _dismissResult();
+      setState(() {
+        _activeArtResult = artResult;
+        _selectedCard = result.confidence == ScanConfidence.high
+            ? result.best
+            : null;
+        _showMatchPanel = true;
+        _confirmingMatch = false;
+      });
+      final timings = result.timingsMs;
+      print(
+        '[CardexScan] timings: '
+        'decode=${timings['decode'] ?? 0}ms '
+        'detect=${timings['detect'] ?? 0}ms '
+        'warp=${timings['warp'] ?? 0}ms '
+        'match=${_lastMatchElapsedMs}ms '
+        'descriptor=${timings['descriptor'] ?? 0}ms '
+        'search=${(timings['art0'] ?? 0) + (timings['art180'] ?? 0)}ms '
+        'db=${timings['db'] ?? 0}ms '
+        'ocr=${timings['ocr'] ?? 0}ms '
+        'total=${timings['total'] ?? toResult.elapsedMilliseconds}ms '
+        'toResult=${toResult.elapsedMilliseconds}ms',
+      );
+      final diagnostics = _pendingDiagnostics;
+      _pendingDiagnostics = null;
+      if (diagnostics != null) unawaited(diagnostics());
     } catch (error, stackTrace) {
       print('[CardexScan] still pipeline failed: $error');
       debugPrintStack(stackTrace: stackTrace);
       if (mounted) {
         _scan.onEvent(const StillCheckFailed());
+        _captureFailureHint = 'Scan failed: $error';
+        setState(() => _hint = _captureFailureHint);
         await _startStream();
       }
     } finally {
@@ -467,9 +482,14 @@ class _ScannerScreenState extends State<ScannerScreen>
           );
     final stageTimings = _workerTimings(processed['timings']);
     if (processed['detected'] != true) {
+      final reason =
+          processed['reason']?.toString() ??
+          CardDetector.lastDiagnostics?.toString() ??
+          'no card outline';
+      _captureFailureHint =
+          'Full card outline not found. Center the card and try again.';
       print(
-        '[CardexScan] still re-detect failed: '
-        '${processed['reason'] ?? CardDetector.lastDiagnostics ?? 'no card outline'}',
+        '[CardexScan] still re-detect failed: $reason',
       );
       return null;
     }
@@ -481,6 +501,7 @@ class _ScannerScreenState extends State<ScannerScreen>
       '(${stageTimings['detect'] ?? 0}ms)',
     );
     if (!ArtMatcher.acceptsStill(det)) {
+      _captureFailureHint = det.toObservation(null).firstFailingGate();
       print('[CardexScan] still re-detect rejected by quality gates');
       return null;
     }
@@ -504,20 +525,6 @@ class _ScannerScreenState extends State<ScannerScreen>
     try {
       final artResult = await recognizer.recognizeArtwork(
         rectifiedBgr: artRectified,
-        // The calibrated matching warp is also used for legacy fallback;
-        // the worker creates the original no-shrink warp only if needed.
-        legacyRectifiedBgr: artRectified,
-        legacyRectifiedBgrProvider: worker != null && !worker.isDead
-            ? () async {
-                final jpeg = await worker.processLegacyWarpCached();
-                final legacy = cv.imdecode(jpeg, cv.IMREAD_COLOR);
-                if (legacy.isEmpty) {
-                  legacy.dispose();
-                  throw StateError('worker returned an invalid legacy warp');
-                }
-                return legacy;
-              }
-            : null,
         artIndex: _artIndex ?? ArtIndex.empty(),
         cardsByIds: CardCatalogMatcher.instance.cardsByIds,
         ocr: () => _ocrStrips(displayJpeg),
@@ -590,13 +597,15 @@ class _ScannerScreenState extends State<ScannerScreen>
     );
   }
 
-  List<ArtDescriptor> _descriptorsFromWorker(Object? raw) {
+  List<ArtDescriptor?> _descriptorsFromWorker(Object? raw) {
     if (raw is! List) {
       throw StateError('still worker returned no art descriptors');
     }
     return [
       for (final entry in raw)
-        if (entry is Map)
+        if (entry == null)
+          null
+        else if (entry is Map)
           ArtDescriptor(
             phash: entry['phash'] as Uint8List,
             dhash: entry['dhash'] as Uint8List,
@@ -684,26 +693,6 @@ class _ScannerScreenState extends State<ScannerScreen>
     }
   }
 
-  Future<void> _loadPanelPrice(CardModel card) async {
-    final requestedId = card.id;
-    try {
-      final price = await PricingService.instance
-          .fetchPriceForCard(card, CardVariant.defaultFor(card))
-          .timeout(const Duration(seconds: 8));
-      if (!mounted || _activeArtResult?.result.best?.id != requestedId) return;
-      setState(() {
-        _panelMarketUsd = price?.usd;
-        _panelPriceLoading = false;
-      });
-    } catch (_) {
-      if (!mounted || _activeArtResult?.result.best?.id != requestedId) return;
-      setState(() {
-        _panelMarketUsd = null;
-        _panelPriceLoading = false;
-      });
-    }
-  }
-
   void _showToast(
     String message, {
     bool isError = false,
@@ -723,15 +712,10 @@ class _ScannerScreenState extends State<ScannerScreen>
     });
   }
 
-  /// Scan Next = save first, then advance. Guarded against rapid
-  /// double-taps so a card can never be saved twice from one scan.
-  Future<void> _scanNext() async {
-    final card = _activeArtResult?.result.best;
-    if (card == null) {
-      await _dismissResult();
-      return;
-    }
-    setState(() => _scanNextSaving = true);
+  Future<void> _confirmMatch() async {
+    final card = _selectedCard;
+    if (card == null || _confirmingMatch) return;
+    setState(() => _confirmingMatch = true);
     final outcome = await _saveGuard.run(
       () => DatabaseService.instance.addCopies(
         card.id,
@@ -741,19 +725,15 @@ class _ScannerScreenState extends State<ScannerScreen>
     );
     if (!mounted) return;
     if (outcome == ScanSaveOutcome.ignored) {
-      return;
+      setState(() => _confirmingMatch = false);
     } else if (outcome == ScanSaveOutcome.failed) {
-      setState(() => _scanNextSaving = false);
+      setState(() => _confirmingMatch = false);
       _showToast(
-        "Couldn't save — tap Scan next to retry",
+        "Couldn't save — try Confirm match again",
         isError: true,
         duration: const Duration(seconds: 3),
       );
     } else if (outcome == ScanSaveOutcome.saved) {
-      setState(() {
-        _scanNextSaving = false;
-        _scanNextSaved = true;
-      });
       _showToast(
         'Saved · ${card.displayName}',
         isError: false,
@@ -763,15 +743,37 @@ class _ScannerScreenState extends State<ScannerScreen>
     }
   }
 
+  Future<void> _scanAgain() async {
+    if (!mounted) return;
+    _captureFailureHint = null;
+    setState(() {
+      _hint = 'Point the camera at a card';
+      _showMatchPanel = false;
+      _activeArtResult = null;
+      _selectedCard = null;
+      _confirmingMatch = false;
+      _capturedRectifiedBytes = null;
+      _pendingDiagnostics = null;
+    });
+    _scan.onEvent(const ScanAgainRequested());
+    await _startStream();
+  }
+
+  Future<void> _searchManually() async {
+    await _dismissResult();
+    if (!mounted) return;
+    await Navigator.of(context).push(
+      CupertinoPageRoute<void>(builder: (_) => const AddCardScreen()),
+    );
+  }
+
   Future<void> _dismissResult() async {
     if (mounted) {
       setState(() {
         _showMatchPanel = false;
         _activeArtResult = null;
-        _panelMarketUsd = null;
-        _panelPriceLoading = false;
-        _scanNextSaving = false;
-        _scanNextSaved = false;
+        _selectedCard = null;
+        _confirmingMatch = false;
         _capturedRectifiedBytes = null;
         _pendingDiagnostics = null;
       });
@@ -828,129 +830,6 @@ class _ScannerScreenState extends State<ScannerScreen>
     }
   }
 
-  Future<void> _showResultSheet(ScanResult result) async {
-    if (!mounted) return;
-    final alternatives = result.alternatives.take(5).toList();
-    await showCupertinoModalPopup<void>(
-      context: context,
-      builder: (sheetContext) => CupertinoActionSheet(
-        title: result.best != null
-            ? Column(
-                children: [
-                  SizedBox(
-                    width: 110,
-                    child: AspectRatio(
-                      aspectRatio: 0.68,
-                      child: CardFace(
-                        card: result.best!,
-                        variant: CardVariant.defaultFor(result.best!),
-                        foilIntensity: 0,
-                        offlineOnly: false,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(result.best!.displayName),
-                  Text(
-                    '${result.best!.setName} · #${result.best!.number}',
-                    style: AppTheme.subhead,
-                  ),
-                  Text(
-                    _confidenceLabel(result.confidence),
-                    style: AppTheme.caption,
-                  ),
-                ],
-              )
-            : Text('Not sure — ${result.alternatives.length} possibilities'),
-        message: result.best == null
-            ? const Text('Choose the closest match')
-            : null,
-        actions: [
-          if (result.best != null)
-            CupertinoActionSheetAction(
-              isDefaultAction: result.confidence != ScanConfidence.low,
-              onPressed: () {
-                Navigator.of(sheetContext).pop();
-                Navigator.of(context).push(
-                  CupertinoPageRoute<void>(
-                    builder: (_) => AddCardScreen(initialCard: result.best),
-                  ),
-                );
-              },
-              child: const Text('Add to collection'),
-            ),
-          if (result.best == null)
-            CupertinoActionSheetAction(
-              onPressed: () {
-                Navigator.of(sheetContext).pop();
-                _scan.onEvent(const ScanAgainRequested());
-              },
-              child: const Text('Scan again'),
-            ),
-          if (result.best == null)
-            for (final card in alternatives)
-              CupertinoActionSheetAction(
-                onPressed: () {
-                  Navigator.of(sheetContext).pop();
-                  Navigator.of(context).push(
-                    CupertinoPageRoute<void>(
-                      builder: (_) => AddCardScreen(initialCard: card),
-                    ),
-                  );
-                },
-                child: Row(
-                  children: [
-                    SizedBox(
-                      width: 42,
-                      child: AspectRatio(
-                        aspectRatio: 0.68,
-                        child: CardFace(
-                          card: card,
-                          variant: CardVariant.defaultFor(card),
-                          foilIntensity: 0,
-                          offlineOnly: false,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(card.displayName),
-                          Text(
-                            '${card.setName} · #${card.number}',
-                            style: AppTheme.caption,
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-          CupertinoActionSheetAction(
-            onPressed: () {
-              Navigator.of(sheetContext).pop();
-              _scan.onEvent(const ScanAgainRequested());
-            },
-            child: const Text('Scan again'),
-          ),
-        ],
-        cancelButton: CupertinoActionSheetAction(
-          onPressed: () => Navigator.of(sheetContext).pop(),
-          child: const Text('Close'),
-        ),
-      ),
-    );
-  }
-
-  String _confidenceLabel(ScanConfidence c) => switch (c) {
-    ScanConfidence.high => 'High confidence',
-    ScanConfidence.medium => 'Check — medium confidence',
-    ScanConfidence.low => 'Low confidence',
-  };
-
   @override
   Widget build(BuildContext context) {
     final c = _controller;
@@ -959,10 +838,16 @@ class _ScannerScreenState extends State<ScannerScreen>
       navigationBar: CupertinoNavigationBar(
         backgroundColor: AppTheme.background,
         border: null,
+        automaticallyImplyLeading: false,
+        leading: CupertinoButton(
+          padding: EdgeInsets.zero,
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Icon(CupertinoIcons.xmark, size: 19),
+        ),
         middle: GestureDetector(
           onLongPress: () => setState(() => _showDebug = !_showDebug),
           child: const Text(
-            'Card Scanner - Visual Art Match',
+            'Card scanner',
             style: AppTheme.navTitle,
           ),
         ),
@@ -1055,29 +940,24 @@ class _ScannerScreenState extends State<ScannerScreen>
                 sensorOrientation:
                     _controllerDescription?.sensorOrientation ?? 0,
               );
-        final artPolygon = ScannerViewfinderGeometry.artworkPolygon(
-          mappedQuad ?? ScannerViewfinderGeometry.defaultGuide(size),
-        );
-        final calloutTop = math.max(68, artPolygon[1].dy - 46).toDouble();
-        final calloutLeft = math
-            .min(
-              math.max(8, artPolygon[1].dx - 184),
-              math.max(8, size.width - 192),
-            )
-            .toDouble();
-        final showCallout =
-            _scan.state == ScanState.capturing ||
-            _scan.state == ScanState.recognizing ||
-            (_scan.state == ScanState.showingResult &&
-                _activeArtResult != null);
         final disableAnimations = MediaQuery.of(context).disableAnimations;
         final activeResult = _activeArtResult;
         final resultCard = activeResult?.result.best;
+        final candidates = activeResult == null
+            ? const <CardModel>[]
+            : <CardModel>[
+                if (activeResult.result.best != null)
+                  activeResult.result.best!,
+                ...activeResult.result.alternatives,
+              ].take(5).toList();
 
         return Stack(
           fit: StackFit.expand,
           children: [
-            CameraPreview(c),
+            Positioned.fromRect(
+              rect: previewRect,
+              child: CameraPreview(c),
+            ),
             Positioned.fromRect(
               rect: previewRect,
               child: CustomPaint(
@@ -1088,54 +968,8 @@ class _ScannerScreenState extends State<ScannerScreen>
                 ),
               ),
             ),
-            // Header: Top left dot + title, Right close button.
             Positioned(
-              top: MediaQuery.of(context).padding.top + 8,
-              left: 16,
-              right: 16,
-              child: Row(
-                children: [
-                  Container(
-                    width: 8,
-                    height: 8,
-                    decoration: const BoxDecoration(
-                      color: Color(0xFF34C759),
-                      shape: BoxShape.circle,
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  const Text(
-                    'ART RECOGNITION SCANNER',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: Color(0xCCFFFFFF),
-                      letterSpacing: 0.8,
-                    ),
-                  ),
-                  const Spacer(),
-                  CupertinoButton(
-                    padding: EdgeInsets.zero,
-                    onPressed: () => Navigator.of(context).pop(),
-                    child: Container(
-                      padding: const EdgeInsets.all(6),
-                      decoration: BoxDecoration(
-                        color: const Color(0x26FFFFFF),
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                      child: const Icon(
-                        CupertinoIcons.xmark,
-                        size: 16,
-                        color: Color(0xFFFFFFFF),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            // Status Badge
-            Positioned(
-              top: MediaQuery.of(context).padding.top + 50,
+              top: 12,
               left: 16,
               right: 16,
               child: Center(
@@ -1145,18 +979,10 @@ class _ScannerScreenState extends State<ScannerScreen>
                 ),
               ),
             ),
-            if (showCallout)
-              Positioned(
-                left: calloutLeft,
-                top: calloutTop,
-                child: ScannerArtworkCallout(
-                  similarity: activeResult?.topSimilarity,
-                ),
-              ),
             if (_flashGreen) Container(color: const Color(0x6600C853)),
             if (_toastText != null)
               Positioned(
-                top: MediaQuery.of(context).padding.top + 90,
+                top: 56,
                 left: 16,
                 right: 16,
                 child: IgnorePointer(
@@ -1174,7 +1000,7 @@ class _ScannerScreenState extends State<ScannerScreen>
               right: 20,
               bottom: MediaQuery.of(context).padding.bottom + 20,
               child: AnimatedOpacity(
-                opacity: resultCard != null ? 0 : 1,
+                opacity: activeResult != null ? 0 : 1,
                 duration: const Duration(milliseconds: 250),
                 child: Column(
                   children: [
@@ -1188,28 +1014,18 @@ class _ScannerScreenState extends State<ScannerScreen>
                             (_scan.state == ScanState.searching ||
                                     _scan.state == ScanState.locking) &&
                                 !_capturing &&
-                                !_initializing
+                                !_initializing &&
+                                !_indexLoading &&
+                                _indexLoadError == null
                             ? () => unawaited(_captureStill(_lastDetection))
                             : null,
                         child: const Text(
-                          'Capture & Identify Card',
+                          'Capture card',
                           style: TextStyle(
                             fontSize: 16,
                             fontWeight: FontWeight.w600,
                             color: Color(0xFFFFFFFF),
                           ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    CupertinoButton(
-                      padding: const EdgeInsets.symmetric(vertical: 8),
-                      onPressed: () => Navigator.of(context).pop(),
-                      child: const Text(
-                        'Cancel',
-                        style: TextStyle(
-                          fontSize: 14,
-                          color: Color(0x99FFFFFF),
                         ),
                       ),
                     ),
@@ -1243,7 +1059,7 @@ class _ScannerScreenState extends State<ScannerScreen>
                 ),
               ),
             // Result Panel
-            if (resultCard != null)
+            if (activeResult != null)
               Positioned.fill(
                 child: IgnorePointer(
                   ignoring: !_showMatchPanel,
@@ -1261,24 +1077,21 @@ class _ScannerScreenState extends State<ScannerScreen>
                       child: Align(
                         alignment: Alignment.bottomCenter,
                         child: ScannerMatchPanel(
-                          card: resultCard,
-                          confidence: activeResult!.result.confidence,
-                          similarity: activeResult.topSimilarity,
-                          onAdd: () {
-                            if (_saveGuard.inFlight) return;
-                            unawaited(_dismissResult());
-                            Navigator.of(context).push(
-                              CupertinoPageRoute<void>(
-                                builder: (_) =>
-                                    AddCardScreen(initialCard: resultCard),
-                              ),
-                            );
-                          },
-                          onScanNext: () => unawaited(_scanNext()),
-                          saving: _scanNextSaving,
-                          saved: _scanNextSaved,
-                          marketUsd: _panelMarketUsd,
-                          priceLoading: _panelPriceLoading,
+                          card: activeResult.result.confidence ==
+                                  ScanConfidence.high
+                              ? resultCard
+                              : null,
+                          candidates: candidates,
+                          selectedCard: _selectedCard,
+                          confidence: activeResult.result.confidence,
+                          saving: _confirmingMatch,
+                          onConfirm: () => unawaited(_confirmMatch()),
+                          onScanAgain: () => unawaited(_scanAgain()),
+                          onSearchManually: () =>
+                              unawaited(_searchManually()),
+                          onCancel: () => unawaited(_dismissResult()),
+                          onSelect: (candidate) =>
+                              setState(() => _selectedCard = candidate),
                           capturedPhoto: _capturedRectifiedBytes == null
                               ? null
                               : Image.memory(
@@ -1306,8 +1119,8 @@ class _ScannerScreenState extends State<ScannerScreen>
   Rect _previewDisplayRect(CameraController c, Size available) {
     final aspect = c.value.aspectRatio;
     final landscape =
-        c.value.previewSize != null &&
-        c.value.previewSize!.width > c.value.previewSize!.height;
+        c.value.deviceOrientation == DeviceOrientation.landscapeLeft ||
+        c.value.deviceOrientation == DeviceOrientation.landscapeRight;
     final displayAspect = landscape ? aspect : 1 / aspect;
     if (displayAspect <= 0 || !displayAspect.isFinite) {
       return Offset.zero & available;
@@ -1326,14 +1139,18 @@ class _ScannerScreenState extends State<ScannerScreen>
     );
   }
 
-  String get _statusText => switch (_scan.state) {
+  String get _statusText => _indexLoading
+      ? 'Loading scanner database…'
+      : _indexLoadError != null
+      ? 'Scanner data unavailable — restart the app'
+      : switch (_scan.state) {
     ScanState.searching => _hint ?? 'Point the camera at a card',
     ScanState.locking => 'Hold steady…',
-    ScanState.capturing || ScanState.recognizing => 'Analyzing Visual Art...',
+    ScanState.capturing || ScanState.recognizing => 'Identifying card…',
     ScanState.showingResult =>
       _activeArtResult?.result.best == null
-          ? 'No confident match'
-          : 'Match found',
+          ? 'Not sure — review candidates'
+          : 'Confirm your match',
     ScanState.waitingForNewCard => 'Remove the card to scan the next',
   };
 

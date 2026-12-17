@@ -82,7 +82,8 @@ class ArtIndex {
         for (final row in meta) row['key'] as String: row['value'] as String,
       };
       final config = jsonDecode(values['art_config'] ?? '{}');
-      if (config is! Map ||
+      if (values['version'] != ScannerConfig.kArtVersion.toString() ||
+          config is! Map ||
           config['artCanvasWidth'] != ScannerConfig.kArtCanvasWidth ||
           config['artCanvasHeight'] != ScannerConfig.kArtCanvasHeight ||
           config['phashSize'] != ScannerConfig.kArtPhashSize ||
@@ -94,11 +95,22 @@ class ArtIndex {
           config['claheClip'] != ScannerConfig.kArtClaheClip ||
           config['claheTile'] != ScannerConfig.kArtClaheTile ||
           config['glareThreshold'] != ScannerConfig.kArtGlareThreshold ||
+          config['labEncoding'] != ScannerConfig.kArtLabEncoding ||
+          config['emptyColorBinFill'] != ScannerConfig.kArtEmptyColorBinFill ||
           config['hashSimilarityWeight'] !=
               ScannerConfig.kArtHashSimilarityWeight ||
           config['colorSimilarityWeight'] !=
-              ScannerConfig.kArtColorSimilarityWeight) {
-        debugPrint('[CardexScan] art database config mismatch; disabled');
+              ScannerConfig.kArtColorSimilarityWeight ||
+          config['artMinSimilarity'] != ScannerConfig.kArtMinSimilarity ||
+          config['artMargin'] != ScannerConfig.kArtMargin ||
+          config['orientGap'] != ScannerConfig.kArtOrientGap ||
+          config['artTieBand'] != ScannerConfig.kArtTieBand ||
+          config['rectifyShrink'] != ScannerConfig.kRectifyShrink) {
+        debugPrint(
+          '[CardexScan] art database version/config mismatch '
+          '(dbVersion=${values['version']}, '
+          'appVersion=${ScannerConfig.kArtVersion}); art matching disabled',
+        );
         return _empty;
       }
       final rows = await db.query(

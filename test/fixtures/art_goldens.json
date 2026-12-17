@@ -12,12 +12,14 @@
     "colorWidth": 4,
     "dhashHeight": 8,
     "dhashWidth": 9,
+    "emptyColorBinFill": "nearest_valid",
     "glareThreshold": 250,
     "hashSimilarityWeight": 0.7,
+    "labEncoding": "opencv_8bit_raw",
     "orientGap": 0.01,
     "phashBlock": 12,
     "phashSize": 48,
-    "rectifyShrink": 0.01
+    "rectifyShrink": 0.0
   },
   "fixtures": [
     {
