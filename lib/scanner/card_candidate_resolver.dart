@@ -46,7 +46,12 @@ abstract final class CardCandidateResolver {
       );
       args.add(parsed.printedTotal);
     }
-    if (parsed.setCode != null) {
+    final hasNameNumberAndTotal =
+        parsed.nameGuess != null &&
+        parsed.nameGuess!.isNotEmpty &&
+        parsed.number != null &&
+        parsed.printedTotal != null;
+    if (parsed.setCode != null && !hasNameNumberAndTotal) {
       final code = parsed.setCode!.toLowerCase();
       where.add('''(LOWER(c.expansion_id) = ?
           OR EXISTS (SELECT 1 FROM expansions e

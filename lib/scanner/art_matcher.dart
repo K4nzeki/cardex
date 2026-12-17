@@ -59,13 +59,20 @@ abstract final class ArtMatcher {
     required List<ArtCandidate> candidates180,
   }) {
     final merged = <String, ArtCandidate>{};
+    final orientationById = <String, int>{};
     for (final c in candidates0) {
       final prev = merged[c.cardId];
-      if (prev == null || c.similarity > prev.similarity) merged[c.cardId] = c;
+      if (prev == null || c.similarity > prev.similarity) {
+        merged[c.cardId] = c;
+        orientationById[c.cardId] = 0;
+      }
     }
     for (final c in candidates180) {
       final prev = merged[c.cardId];
-      if (prev == null || c.similarity > prev.similarity) merged[c.cardId] = c;
+      if (prev == null || c.similarity > prev.similarity) {
+        merged[c.cardId] = c;
+        orientationById[c.cardId] = 180;
+      }
     }
 
     final candidates = merged.values.toList()
@@ -76,21 +83,23 @@ abstract final class ArtMatcher {
     final margin = second == null
         ? double.infinity
         : best!.similarity - second.similarity;
+    final orientation = best == null ? 0 : orientationById[best.cardId] ?? 0;
 
     if (best == null || best.similarity < ScannerConfig.kArtMinSimilarity) {
       return ArtMatchEvaluation(
         decision: ArtDecision.fallback,
-        orientation: 0,
+        orientation: orientation,
         candidates: candidates.take(ScannerConfig.kArtTopK).toList(),
         similarity0: candidates0.firstOrNull?.similarity ?? -1,
         similarity180: candidates180.firstOrNull?.similarity ?? -1,
         margin: margin,
       );
     }
-    if (margin >= ScannerConfig.kArtMargin) {
+    if (margin >= ScannerConfig.kArtMargin ||
+        margin > ScannerConfig.kArtTieBand) {
       return ArtMatchEvaluation(
         decision: ArtDecision.high,
-        orientation: 0,
+        orientation: orientation,
         candidates: candidates.take(ScannerConfig.kArtTopK).toList(),
         similarity0: candidates0.firstOrNull?.similarity ?? -1,
         similarity180: candidates180.firstOrNull?.similarity ?? -1,
@@ -99,7 +108,7 @@ abstract final class ArtMatcher {
     }
     return ArtMatchEvaluation(
       decision: ArtDecision.tie,
-      orientation: 0,
+      orientation: orientation,
       candidates: candidates.take(ScannerConfig.kArtTopK).toList(),
       similarity0: candidates0.firstOrNull?.similarity ?? -1,
       similarity180: candidates180.firstOrNull?.similarity ?? -1,
@@ -112,13 +121,19 @@ abstract final class ArtMatcher {
     required List<CardModel> tiedCards,
     required List<CardModel> ocrCards,
   }) {
-    if (parsed.number == null || parsed.setCode == null) return const [];
-    final setCode = parsed.setCode!.toLowerCase();
+    if (parsed.number == null) return const [];
+    final setCode = parsed.setCode?.toLowerCase();
+    final hasNameAndTotal =
+        parsed.nameGuess != null &&
+        parsed.nameGuess!.isNotEmpty &&
+        parsed.printedTotal != null;
     return [
       for (final card in tiedCards)
         if (ocrCards.any((candidate) => candidate.id == card.id) &&
             card.normalizedNumber == parsed.number &&
-            card.setCode.toLowerCase() == setCode &&
+            ((setCode != null && card.setCode.toLowerCase() == setCode) ||
+                (hasNameAndTotal &&
+                    card.printedTotal == parsed.printedTotal)) &&
             _nameMatches(parsed.nameGuess, card))
           card,
     ];
@@ -144,7 +159,7 @@ abstract final class ArtMatcher {
   static Future<ArtResolution> resolve({
     required ArtMatchEvaluation evaluation,
     required List<CardModel> cards,
-    required Future<ParsedCardText> Function() ocr,
+    required Future<ParsedCardText> Function(int orientation) ocr,
     required Future<List<CardModel>> Function(ParsedCardText parsed) resolveOcr,
   }) async {
     final byId = {for (final card in cards) card.id: card};
@@ -165,7 +180,7 @@ abstract final class ArtMatcher {
     }
 
     // For tie and fallback paths, run OCR to re-rank.
-    final parsed = await ocr();
+    final parsed = await ocr(evaluation.orientation);
     final ocrCards = await resolveOcr(parsed);
 
     // Re-rank/Filter candidates using OCR.
@@ -201,20 +216,14 @@ abstract final class ArtMatcher {
       );
     }
 
-    // Fallback: check if OCR can make a plausible selection from top candidates
-    if (bestCard != null &&
-        scored[bestCard]! >= ScannerConfig.kOcrBoostThreshold) {
-      return ArtResolution(
-        decision: ArtDecision.high,
-        best: bestCard,
-        alternatives: rankedCards.take(5).toList(),
-        parsed: parsed,
-        ocrRan: true,
-      );
-    }
-
+    final exact = exactTieCards(
+      parsed: parsed,
+      tiedCards: cards,
+      ocrCards: ocrCards,
+    );
     return ArtResolution(
-      decision: ArtDecision.fallback,
+      decision: exact.length == 1 ? ArtDecision.high : ArtDecision.fallback,
+      best: exact.length == 1 ? exact.single : null,
       alternatives: rankedCards.take(5).toList(),
       parsed: parsed,
       ocrRan: true,

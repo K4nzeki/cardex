@@ -477,7 +477,7 @@ class CardRecognizer {
     required cv.Mat rectifiedBgr,
     required ArtIndex artIndex,
     required Future<List<CardModel>> Function(Iterable<String> ids) cardsByIds,
-    required Future<ParsedCardText> Function() ocr,
+    required Future<ParsedCardText> Function(int orientation) ocr,
     required Future<List<CardModel>> Function(ParsedCardText parsed) resolveOcr,
     List<ArtDescriptor?>? descriptors0,
     Future<List<ArtDescriptor?>> Function()? descriptors180,
@@ -533,7 +533,7 @@ class CardRecognizer {
     final similarity0 = evaluation.similarity0;
     final similarity180 = evaluation.similarity180;
     final best = candidates.firstOrNull;
-    if (best == null || best.similarity < ScannerConfig.kArtMinSimilarity) {
+    if (best == null) {
       return _ocrOnlyFallback(
         ocr,
         resolveOcr,
@@ -637,7 +637,7 @@ class CardRecognizer {
   }
 
   Future<ArtRecognitionResult> _ocrOnlyFallback(
-    Future<ParsedCardText> Function() ocr,
+    Future<ParsedCardText> Function(int orientation) ocr,
     Future<List<CardModel>> Function(ParsedCardText parsed) resolveOcr, {
     required List<ArtCandidate> candidates,
     required int orientation,
@@ -646,7 +646,7 @@ class CardRecognizer {
     required Map<String, int> timings,
   }) async {
     final watch = Stopwatch()..start();
-    final parsed = await ocr();
+    final parsed = await ocr(orientation);
     timings['ocr'] = watch.elapsedMilliseconds;
     watch
       ..reset()
@@ -654,28 +654,21 @@ class CardRecognizer {
     final resolved = await resolveOcr(parsed);
     timings['db'] = (timings['db'] ?? 0) + watch.elapsedMilliseconds;
     final ranked = ArtMatcher.rankCardsByOcr(parsed, resolved);
-    CardModel? exact;
-    if (parsed.number != null && parsed.setCode != null) {
-      final setCode = parsed.setCode!.toLowerCase();
-      final matches = ranked
-          .where(
-            (card) =>
-                card.normalizedNumber == parsed.number &&
-                card.setCode.toLowerCase() == setCode &&
-                _ocrNameMatches(parsed.nameGuess, card),
-          )
-          .toList();
-      if (matches.length == 1) exact = matches.single;
-    }
+    final exact = ArtMatcher.exactTieCards(
+      parsed: parsed,
+      tiedCards: ranked,
+      ocrCards: resolved,
+    );
+    final best = exact.length == 1 ? exact.single : null;
     return ArtRecognitionResult(
       result: ScanResult(
-        confidence: exact == null ? ScanConfidence.low : ScanConfidence.high,
-        best: exact,
+        confidence: best == null ? ScanConfidence.low : ScanConfidence.high,
+        best: best,
         alternatives: ranked.take(5).toList(),
         parsed: parsed,
         timingsMs: timings,
       ),
-      decision: exact == null ? ArtDecision.fallback : ArtDecision.high,
+      decision: best == null ? ArtDecision.fallback : ArtDecision.high,
       candidates: candidates,
       orientation: orientation,
       similarity0: similarity0,
@@ -683,13 +676,6 @@ class CardRecognizer {
       ocrRan: true,
       parsed: parsed,
     );
-  }
-
-  bool _ocrNameMatches(String? guess, CardModel card) {
-    if (guess == null || guess.isEmpty) return true;
-    final normalizedGuess = guess.toLowerCase();
-    final name = card.cleanName.toLowerCase();
-    return name.contains(normalizedGuess) || normalizedGuess.contains(name);
   }
 
   Future<List<ArtCandidate>> _artCandidates(

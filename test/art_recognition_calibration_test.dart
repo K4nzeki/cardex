@@ -48,6 +48,10 @@ void main() {
       var correctHigh = 0;
       var ambiguous = 0;
       var low = 0;
+      final marginSweep = <double, ({int correct, int wrong})>{
+        for (final margin in [0.020, 0.030, 0.040, 0.050, 0.060])
+          margin: (correct: 0, wrong: 0),
+      };
       final timings = <int>[];
       for (final row in picked) {
         final id = row['id'] as String;
@@ -80,6 +84,20 @@ void main() {
                   candidates180: const [],
                 );
                 final top = candidates.firstOrNull;
+                final margin = marginSweep.keys.toList();
+                for (final threshold in margin) {
+                  if (top != null &&
+                      top.similarity >= ScannerConfig.kArtMinSimilarity &&
+                      evaluation.margin >= threshold) {
+                    final previous = marginSweep[threshold]!;
+                    marginSweep[threshold] = top.cardId == id
+                        ? (correct: previous.correct + 1, wrong: previous.wrong)
+                        : (
+                            correct: previous.correct,
+                            wrong: previous.wrong + 1,
+                          );
+                  }
+                }
                 switch (evaluation.decision) {
                   case ArtDecision.high:
                     if (top?.cardId == id) {
@@ -117,6 +135,12 @@ void main() {
         'correct_high=$correctHigh ambiguous=$ambiguous low=$low '
         'p50/p95=${percentile(.50)}/${percentile(.95)}ms',
       );
+      for (final entry in marginSweep.entries) {
+        print(
+          'margin_sweep=${entry.key.toStringAsFixed(3)} '
+          'correct_high=${entry.value.correct} wrong_high=${entry.value.wrong}',
+        );
+      }
       expect(wrongHigh, 0);
     } finally {
       await CardCatalogDatabase.instance.close();

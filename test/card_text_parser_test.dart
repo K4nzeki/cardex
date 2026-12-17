@@ -67,6 +67,15 @@ void main() {
       expect(parsed.number, '25');
     });
 
+    test('unrelated uppercase token is not treated as a set code', () {
+      final parsed = CardTextParser.parse(
+        bottomText: 'KEN SUGIMORI ILLUSTRATION\n025/165',
+        topText: 'Pikachu',
+      );
+      expect(parsed.number, '25');
+      expect(parsed.setCode, isNull);
+    });
+
     test('lettered prefix becomes set code', () {
       final parsed = CardTextParser.parse(
         bottomText: 'SV110/SV122',
@@ -124,6 +133,21 @@ void main() {
     expect(results.length, lessThanOrEqualTo(25));
     expect(results.first.expansionId.toLowerCase(), 'sv01');
     expect(results.first.id, 'sv01-025');
+  });
+
+  test('name, number and printed total outrank a spurious set code', () async {
+    final db = await CardCatalogDatabase.instance.database;
+    final results = await CardCandidateResolver.resolveOn(
+      db,
+      const ParsedCardText(
+        number: '25',
+        printedTotal: 198,
+        setCode: 'BAD',
+        nameGuess: 'toedscool',
+      ),
+    );
+
+    expect(results.any((card) => card.id == 'sv01-025'), isTrue);
   });
 
   test('empty parse resolves to nothing', () async {

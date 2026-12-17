@@ -24,7 +24,7 @@ void main() {
     final result = await ArtMatcher.resolve(
       evaluation: evaluation,
       cards: [_card('a'), _card('b')],
-      ocr: () async {
+      ocr: (_) async {
         ocrCalls++;
         return const ParsedCardText();
       },
@@ -59,7 +59,7 @@ void main() {
         rectifiedBgr: rectified,
         artIndex: artIndex,
         cardsByIds: (_) async => [_card('winner')],
-        ocr: () async {
+        ocr: (_) async {
           ocrCalls++;
           return const ParsedCardText();
         },
@@ -80,6 +80,51 @@ void main() {
     }
   });
 
+  test(
+    'below-floor art candidates remain choices through OCR fallback',
+    () async {
+      final reference = ArtDescriptor(
+        phash: Uint8List(8),
+        dhash: Uint8List(8),
+        color: Uint8List(48),
+      );
+      final query = ArtDescriptor(
+        phash: Uint8List.fromList(List.filled(8, 255)),
+        dhash: Uint8List.fromList(List.filled(8, 255)),
+        color: Uint8List.fromList(List.filled(48, 255)),
+      );
+      final artIndex = ArtIndex.fromDescriptors(
+        ['art-candidate'],
+        [ArtLayout.standard],
+        [reference],
+      );
+      final fingerprintIndex = FingerprintIndex.fromFingerprints(
+        const [],
+        const [],
+      );
+      final rectified = cv.Mat.zeros(352, 252, cv.MatType.CV_8UC3);
+      try {
+        final result = await CardRecognizer(fingerprintIndex).recognizeArtwork(
+          rectifiedBgr: rectified,
+          artIndex: artIndex,
+          cardsByIds: (_) async => [_card('art-candidate')],
+          ocr: (_) async => const ParsedCardText(),
+          resolveOcr: (_) async => const [],
+          descriptors0: [query, query, query],
+          descriptors180: () async => [query, query, query],
+        );
+
+        expect(result.decision, ArtDecision.fallback);
+        expect(result.result.best, isNull);
+        expect(result.result.alternatives.map((card) => card.id), [
+          'art-candidate',
+        ]);
+      } finally {
+        rectified.dispose();
+      }
+    },
+  );
+
   test('tie resolves only with an exact collector number and set', () async {
     final evaluation = ArtMatcher.evaluate(
       candidates0: [_candidate('a', 0.90), _candidate('b', 0.89)],
@@ -88,7 +133,7 @@ void main() {
     final result = await ArtMatcher.resolve(
       evaluation: evaluation,
       cards: [_card('a'), _card('b')],
-      ocr: () async => const ParsedCardText(number: '25', setCode: 'TST'),
+      ocr: (_) async => const ParsedCardText(number: '25', setCode: 'TST'),
       resolveOcr: (_) async => [_card('a')],
     );
     expect(evaluation.decision, ArtDecision.tie);
@@ -104,7 +149,7 @@ void main() {
     final result = await ArtMatcher.resolve(
       evaluation: evaluation,
       cards: [_card('a'), _card('b')],
-      ocr: () async => const ParsedCardText(),
+      ocr: (_) async => const ParsedCardText(),
       resolveOcr: (_) async => const [],
     );
     expect(result.best, isNull);
@@ -119,11 +164,99 @@ void main() {
     final result = await ArtMatcher.resolve(
       evaluation: evaluation,
       cards: [_card('a'), _card('b')],
-      ocr: () async => const ParsedCardText(number: '25'),
+      ocr: (_) async => const ParsedCardText(number: '25'),
       resolveOcr: (_) async => [_card('a')],
     );
     expect(result.best, isNull);
   });
+
+  test('isolated winner above the tie band is high below the old margin', () {
+    final evaluation = ArtMatcher.evaluate(
+      candidates0: [_candidate('a', 0.92), _candidate('b', 0.88)],
+      candidates180: const [],
+    );
+
+    expect(evaluation.margin, closeTo(0.04, 0.0001));
+    expect(evaluation.decision, ArtDecision.high);
+  });
+
+  test(
+    'name, number and printed total resolve a tie without set code',
+    () async {
+      final first = _card('a', printedTotal: 165);
+      final second = _card('b', printedTotal: 172);
+      final evaluation = ArtMatcher.evaluate(
+        candidates0: [_candidate('a', 0.90), _candidate('b', 0.89)],
+        candidates180: const [],
+      );
+      final result = await ArtMatcher.resolve(
+        evaluation: evaluation,
+        cards: [first, second],
+        ocr: (_) async => const ParsedCardText(
+          number: '25',
+          printedTotal: 165,
+          nameGuess: 'pokemon',
+        ),
+        resolveOcr: (_) async => [first],
+      );
+
+      expect(result.best?.id, 'a');
+      expect(result.decision, ArtDecision.high);
+    },
+  );
+
+  test(
+    'contradictory OCR cannot promote a below-floor art candidate',
+    () async {
+      final evaluation = ArtMatcher.evaluate(
+        candidates0: [
+          _candidate('art-match', 0.85),
+          _candidate('runner-up', 0.80),
+        ],
+        candidates180: const [],
+      );
+      final result = await ArtMatcher.resolve(
+        evaluation: evaluation,
+        cards: [_card('art-match'), _card('runner-up')],
+        ocr: (_) async => const ParsedCardText(
+          number: '99',
+          printedTotal: 222,
+          nameGuess: 'different card',
+        ),
+        resolveOcr: (_) async => [_card('unrelated')],
+      );
+
+      expect(result.decision, ArtDecision.fallback);
+      expect(result.best, isNull);
+      expect(result.alternatives.map((card) => card.id), [
+        'art-match',
+        'runner-up',
+      ]);
+    },
+  );
+
+  test(
+    'winning 180-degree art candidate preserves orientation for OCR',
+    () async {
+      final evaluation = ArtMatcher.evaluate(
+        candidates0: [_candidate('a', 0.82), _candidate('b', 0.70)],
+        candidates180: [_candidate('a', 0.85), _candidate('b', 0.70)],
+      );
+      var ocrOrientation = 0;
+      await ArtMatcher.resolve(
+        evaluation: evaluation,
+        cards: [_card('a'), _card('b')],
+        ocr: (orientation) async {
+          ocrOrientation = orientation;
+          return const ParsedCardText();
+        },
+        resolveOcr: (_) async => const [],
+      );
+
+      expect(evaluation.orientation, 180);
+      expect(ocrOrientation, 180);
+    },
+  );
 
   test('equal orientation scores retain a decisive strong card', () {
     final evaluation = ArtMatcher.evaluate(
@@ -151,7 +284,7 @@ void main() {
           _card('art-first', normalizedNumber: '11'),
           _card('ocr-match'),
         ],
-        ocr: () async => const ParsedCardText(
+        ocr: (_) async => const ParsedCardText(
           number: '25',
           setCode: 'TST',
           nameGuess: 'pokemon',
@@ -187,7 +320,7 @@ void main() {
       final result = await ArtMatcher.resolve(
         evaluation: evaluation,
         cards: [_card('reprint-a'), _card('reprint-b')],
-        ocr: () async => const ParsedCardText(),
+        ocr: (_) async => const ParsedCardText(),
         resolveOcr: (_) async => const [],
       );
 
@@ -356,6 +489,7 @@ CardModel _card(
   String id, {
   String cleanName = 'pokemon',
   String displayName = 'Pokemon',
+  String setCode = 'TST',
   String number = '25',
   String normalizedNumber = '25',
   int printedTotal = 100,
@@ -364,7 +498,7 @@ CardModel _card(
   id: id,
   cleanName: cleanName,
   displayName: displayName,
-  setCode: 'TST',
+  setCode: setCode,
   setName: 'Test Set',
   number: number,
   normalizedNumber: normalizedNumber,

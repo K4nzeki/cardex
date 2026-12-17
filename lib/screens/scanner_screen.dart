@@ -527,7 +527,7 @@ class _ScannerScreenState extends State<ScannerScreen>
         rectifiedBgr: artRectified,
         artIndex: _artIndex ?? ArtIndex.empty(),
         cardsByIds: CardCatalogMatcher.instance.cardsByIds,
-        ocr: () => _ocrStrips(displayJpeg),
+        ocr: (orientation) => _ocrStrips(displayJpeg, orientation: orientation),
         resolveOcr: CardCandidateResolver.resolve,
         descriptors0: descriptors0,
         descriptors180: () async {
@@ -782,12 +782,15 @@ class _ScannerScreenState extends State<ScannerScreen>
     await _startStream();
   }
 
-  Future<ParsedCardText> _ocrStrips(Uint8List displayJpeg) async {
+  Future<ParsedCardText> _ocrStrips(
+    Uint8List displayJpeg, {
+    required int orientation,
+  }) async {
     if (_textRecognizer == null) {
       return const ParsedCardText();
     }
-    // Bottom ~12% carries number; top ~14% carries name. Try 0°
-    // first; if no collector-number pattern is found, retry 180°.
+    // Bottom ~12% carries number; top ~14% carries name. Start with the
+    // art match's orientation, then retry the opposite side if OCR is partial.
     final worker = _worker;
     Future<Map<String, Uint8List>> getStrips(bool upsideDown) {
       if (worker != null && !worker.isDead) {
@@ -799,19 +802,24 @@ class _ScannerScreenState extends State<ScannerScreen>
       );
     }
 
-    var strips = await getStrips(false);
+    var strips = await getStrips(orientation == 180);
     var bottom = await _recognizeOcrStrip(strips['bottom']!);
     var top = await _recognizeOcrStrip(strips['top']!);
     var parsed = CardTextParser.parse(bottomText: bottom, topText: top);
-    if (parsed.number == null) {
-      strips = await getStrips(true);
+    if (parsed.number == null || parsed.nameGuess == null) {
+      strips = await getStrips(orientation != 180);
       bottom = await _recognizeOcrStrip(strips['bottom']!);
       top = await _recognizeOcrStrip(strips['top']!);
       final p2 = CardTextParser.parse(bottomText: bottom, topText: top);
-      if (p2.number != null) parsed = p2;
+      if (_ocrEvidence(p2) > _ocrEvidence(parsed)) parsed = p2;
     }
     return parsed;
   }
+
+  int _ocrEvidence(ParsedCardText parsed) =>
+      (parsed.number == null ? 0 : 1) +
+      (parsed.printedTotal == null ? 0 : 1) +
+      (parsed.nameGuess == null ? 0 : 1);
 
   Future<String> _recognizeOcrStrip(Uint8List encodedStrip) async {
     final recognizer = _textRecognizer;

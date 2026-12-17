@@ -56,7 +56,7 @@ abstract final class CardTextParser {
   /// The prefix groups exclude I/O/l (OCR digit confusions) so
   /// "025/I65" reads the denominator as 165, not "I" + 65.
   static final _fractionLettered = RegExp(
-    r'([A-HJ-NP-Za-km-z]{0,3})\s*([0-9OoIl|]{1,4})\s*/\s*([A-HJ-NP-Za-km-z]{0,3})\s*([0-9OoIl|]{1,4})',
+    r'(?<![A-Za-z])([A-HJ-NP-Za-km-z]{0,3})\s*([0-9OoIl|]{1,4})\s*/\s*([A-HJ-NP-Za-km-z]{0,3})\s*([0-9OoIl|]{1,4})',
   );
 
   /// Bare number without denominator, e.g. SWSH123, SVP 045, 025.
@@ -89,10 +89,14 @@ abstract final class CardTextParser {
     String? numberText;
     int? printedTotal;
     String? setCode;
+    int? collectorStart;
+    int? collectorEnd;
 
     // Pass 1: fraction patterns (lettered or plain).
     final frac = _fractionLettered.firstMatch(bottom);
     if (frac != null) {
+      collectorStart = frac.start;
+      collectorEnd = frac.end;
       final n = _fixNumber(frac.group(2)!);
       final t = int.tryParse(_fixDigits(frac.group(4)!));
       if (n != null) {
@@ -111,6 +115,8 @@ abstract final class CardTextParser {
     if (number == null) {
       final bare = _bareNumber.firstMatch(bottom);
       if (bare != null) {
+        collectorStart = bare.start;
+        collectorEnd = bare.end;
         final raw = bare.group(1)!;
         final fixed = _fixDigits(raw);
         // Avoid treating set-code digits glued to letters wrongly:
@@ -122,14 +128,21 @@ abstract final class CardTextParser {
       }
     }
 
-    // Set code: prefer an explicit code token near the number; fall
-    // back to any isolated 2–4 letter token (excluding common words).
-    if (setCode == null) {
+    // A code is useful only when it is printed next to the collector number.
+    if (setCode == null && collectorStart != null && collectorEnd != null) {
+      var nearestDistance = 9;
       for (final m in _setCodeCand.allMatches(bottom)) {
         final code = m.group(1)!;
         if (code == 'HP') continue;
-        setCode = code;
-        break;
+        final distance = m.end <= collectorStart
+            ? collectorStart - m.end
+            : m.start >= collectorEnd
+            ? m.start - collectorEnd
+            : 0;
+        if (distance < nearestDistance) {
+          nearestDistance = distance;
+          setCode = code;
+        }
       }
     }
 
