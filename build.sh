@@ -17,6 +17,7 @@ if ! command -v flutter >/dev/null 2>&1; then
   exit 1
 fi
 
+flutter clean
 flutter pub get
 
 # The API key is optional and must remain local; without it the app uses TCGdex.
