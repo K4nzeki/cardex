@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:cardex/scanner/card_recognizer.dart';
 import 'package:cardex/scanner/scan_save_guard.dart';
 
 void main() {
@@ -79,6 +80,115 @@ void main() {
         expect(results[i], ScanSaveOutcome.ignored);
       }
       expect(guard.inFlight, false);
+    });
+
+    test('high confidence auto-saves only once per held card', () async {
+      final guard = ScanSaveGuard();
+      var count = 0;
+      final first = await guard.autoSave(
+        confidence: ScanConfidence.high,
+        cardId: 'card-1',
+        save: () async => count++,
+      );
+      final second = await guard.autoSave(
+        confidence: ScanConfidence.high,
+        cardId: 'card-1',
+        save: () async => count++,
+      );
+
+      expect(first, ScanSaveOutcome.saved);
+      expect(second, ScanSaveOutcome.alreadySaved);
+      expect(count, 1);
+    });
+
+    test('medium and low confidence wait for manual confirmation', () async {
+      final guard = ScanSaveGuard();
+      var count = 0;
+
+      for (final confidence in [ScanConfidence.medium, ScanConfidence.low]) {
+        expect(
+          await guard.autoSave(
+            confidence: confidence,
+            cardId: confidence.name,
+            save: () async => count++,
+          ),
+          ScanSaveOutcome.requiresConfirmation,
+        );
+      }
+
+      expect(count, 0);
+    });
+
+    test('leaving the frame re-arms auto-save for the same card', () async {
+      final guard = ScanSaveGuard();
+      var count = 0;
+      Future<void> save() async => count++;
+      await guard.autoSave(
+        confidence: ScanConfidence.high,
+        cardId: 'card-1',
+        save: save,
+      );
+      expect(
+        await guard.autoSave(
+          confidence: ScanConfidence.high,
+          cardId: 'card-1',
+          save: save,
+        ),
+        ScanSaveOutcome.alreadySaved,
+      );
+
+      guard.cardLeftFrame();
+
+      expect(
+        await guard.autoSave(
+          confidence: ScanConfidence.high,
+          cardId: 'card-1',
+          save: save,
+        ),
+        ScanSaveOutcome.saved,
+      );
+      expect(count, 2);
+    });
+
+    test('a different recognized card can save without a frame exit', () async {
+      final guard = ScanSaveGuard();
+      var count = 0;
+      Future<void> save() async => count++;
+      await guard.autoSave(
+        confidence: ScanConfidence.high,
+        cardId: 'card-1',
+        save: save,
+      );
+
+      expect(
+        await guard.autoSave(
+          confidence: ScanConfidence.high,
+          cardId: 'card-2',
+          save: save,
+        ),
+        ScanSaveOutcome.saved,
+      );
+      expect(count, 2);
+    });
+
+    test('failed auto-save can be retried from confirmation', () async {
+      final guard = ScanSaveGuard();
+      var count = 0;
+      final failed = await guard.autoSave(
+        confidence: ScanConfidence.high,
+        cardId: 'card-1',
+        save: () async {
+          count++;
+          throw Exception('database unavailable');
+        },
+      );
+      final retried = await guard.runForCard('card-1', () async {
+        count++;
+      });
+
+      expect(failed, ScanSaveOutcome.failed);
+      expect(retried, ScanSaveOutcome.saved);
+      expect(count, 2);
     });
   });
 }

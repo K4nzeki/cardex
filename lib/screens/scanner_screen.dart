@@ -251,6 +251,7 @@ class _ScannerScreenState extends State<ScannerScreen>
       // the card instead of jumping between raw detections.
       if (_missCounter >= ScannerConfig.kAbsentFramesToRearm) {
         _smoothedQuad = null;
+        _saveGuard.cardLeftFrame();
       }
       _applyDetection(null);
       return;
@@ -418,6 +419,12 @@ class _ScannerScreenState extends State<ScannerScreen>
       _scan.onEvent(
         RecognitionDone(lowConfidence: result.confidence == ScanConfidence.low),
       );
+      if (result.confidence == ScanConfidence.high &&
+          result.best != null &&
+          _saveGuard.wasSaved(result.best!.id)) {
+        await _scanAgain();
+        return;
+      }
       setState(() {
         _activeArtResult = artResult;
         _selectedCard = result.confidence == ScanConfidence.high
@@ -426,6 +433,9 @@ class _ScannerScreenState extends State<ScannerScreen>
         _showMatchPanel = true;
         _confirmingMatch = false;
       });
+      if (result.confidence == ScanConfidence.high && result.best != null) {
+        unawaited(_confirmMatch(autoSaveConfidence: result.confidence));
+      }
       final timings = result.timingsMs;
       print(
         '[CardexScan] timings: '
@@ -712,18 +722,23 @@ class _ScannerScreenState extends State<ScannerScreen>
     });
   }
 
-  Future<void> _confirmMatch() async {
+  Future<void> _confirmMatch({ScanConfidence? autoSaveConfidence}) async {
     final card = _selectedCard;
     if (card == null || _confirmingMatch) return;
     final stopwatch = Stopwatch()..start();
     setState(() => _confirmingMatch = true);
-    final outcome = await _saveGuard.run(
-      () => DatabaseService.instance.addCopies(
-        card.id,
-        CardVariant.normal,
-        1,
-      ),
+    Future<void> save() => DatabaseService.instance.addCopies(
+      card.id,
+      CardVariant.normal,
+      1,
     );
+    final outcome = autoSaveConfidence != null
+        ? await _saveGuard.autoSave(
+            confidence: autoSaveConfidence,
+            cardId: card.id,
+            save: save,
+          )
+        : await _saveGuard.runForCard(card.id, save);
     debugPrint(
       '[CollectionTiming] confirmMatch outcome=${outcome.name} '
       'total=${stopwatch.elapsedMilliseconds}ms',
@@ -731,6 +746,10 @@ class _ScannerScreenState extends State<ScannerScreen>
     if (!mounted) return;
     if (outcome == ScanSaveOutcome.ignored) {
       setState(() => _confirmingMatch = false);
+    } else if (outcome == ScanSaveOutcome.requiresConfirmation) {
+      setState(() => _confirmingMatch = false);
+    } else if (outcome == ScanSaveOutcome.alreadySaved) {
+      await _scanAgain();
     } else if (outcome == ScanSaveOutcome.failed) {
       setState(() => _confirmingMatch = false);
       _showToast(
@@ -744,7 +763,7 @@ class _ScannerScreenState extends State<ScannerScreen>
         isError: false,
         duration: const Duration(milliseconds: 1500),
       );
-      await _dismissResult();
+      await _scanAgain();
     }
   }
 
@@ -1109,7 +1128,7 @@ class _ScannerScreenState extends State<ScannerScreen>
                               ? null
                               : Image.memory(
                                   _capturedRectifiedBytes!,
-                                  fit: BoxFit.cover,
+                                  fit: BoxFit.contain,
                                   gaplessPlayback: true,
                                   errorBuilder: (_, error, stackTrace) =>
                                       const SizedBox.shrink(),

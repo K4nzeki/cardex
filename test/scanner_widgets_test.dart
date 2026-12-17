@@ -60,9 +60,7 @@ void main() {
     },
   );
 
-  testWidgets('viewfinder painter derives the matcher art bounds', (
-    tester,
-  ) async {
+  testWidgets('viewfinder painter covers the full card bounds', (tester) async {
     await tester.pumpWidget(
       _app(
         SizedBox.expand(
@@ -79,8 +77,19 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  test('artwork polygon covers the full detected card', () {
+    const quad = [
+      Offset(10, 20),
+      Offset(110, 30),
+      Offset(100, 170),
+      Offset(5, 160),
+    ];
+
+    expect(ScannerViewfinderGeometry.artworkPolygon(quad), quad);
+  });
+
   testWidgets(
-    'result panel requires confirmation and has one scan-again action',
+    'medium-confidence result requires confirmation and offers scan again',
     (tester) async {
       var confirms = 0;
       var scans = 0;
@@ -96,7 +105,7 @@ void main() {
               _card(),
               _card(id: 'sv8-101', number: 'SV101/SV122'),
             ],
-            confidence: ScanConfidence.high,
+            confidence: ScanConfidence.medium,
             capturedPhoto: const SizedBox.shrink(key: Key('captured-scan')),
             onConfirm: () => confirms++,
             onScanAgain: () => scans++,
@@ -106,7 +115,7 @@ void main() {
           ),
         ),
       );
-      expect(find.text('Strong match'), findsOneWidget);
+      expect(find.text('Not sure — check these matches'), findsOneWidget);
       expect(find.text('Confirm match'), findsOneWidget);
       expect(find.text('Scan again'), findsOneWidget);
       expect(find.byKey(const Key('captured-scan')), findsOneWidget);
@@ -157,6 +166,7 @@ void main() {
       await tester.tap(find.text('SV101/SV122'));
       await tester.pump();
       expect(selected, second.id);
+      expect(confirms, 0);
       confirm = tester.widget<CupertinoButton>(
         find.widgetWithText(CupertinoButton, 'Confirm match'),
       );

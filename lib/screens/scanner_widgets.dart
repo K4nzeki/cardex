@@ -1,12 +1,10 @@
 import 'dart:math' as math;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
-import 'package:opencv_dart/opencv_dart.dart' as cv;
 
 import '../core/app_colors.dart';
 import '../core/app_theme.dart';
 import '../models/card_model.dart';
-import '../scanner/art_cropper.dart';
 import '../scanner/card_recognizer.dart';
 import '../scanner/preview_mapping.dart';
 import '../scanner/scan_controller.dart';
@@ -262,7 +260,7 @@ class ScannerMatchPanel extends StatelessWidget {
                         _thumbnail(
                           CardFace(
                             card: selected,
-                            variant: CardVariant.defaultFor(selected),
+                            variant: CardVariant.normal,
                             foilIntensity: 0,
                             offlineOnly: false,
                           ),
@@ -307,9 +305,7 @@ class ScannerMatchPanel extends StatelessWidget {
                                   Expanded(
                                     child: CardFace(
                                       card: candidate,
-                                      variant: CardVariant.defaultFor(
-                                        candidate,
-                                      ),
+                                      variant: CardVariant.normal,
                                       foilIntensity: 0,
                                       offlineOnly: false,
                                     ),
@@ -395,9 +391,6 @@ class ScannerMatchPanel extends StatelessWidget {
 }
 
 class ScannerViewfinderGeometry {
-  static final ({double x0, double y0, double x1, double y1})
-  _standardArtBounds = _measureStandardArtBounds();
-
   /// Maps normalized analysis points onto the preview.
   ///
   /// [CameraPreview] already rotates the texture to portrait and
@@ -459,60 +452,13 @@ class ScannerViewfinderGeometry {
   }
 
   static List<Offset> artworkPolygon(List<Offset> quad) {
-    final bounds = _standardArtBounds;
-    return [
-      _bilinear(quad, bounds.x0, bounds.y0),
-      _bilinear(quad, bounds.x1, bounds.y0),
-      _bilinear(quad, bounds.x1, bounds.y1),
-      _bilinear(quad, bounds.x0, bounds.y1),
-    ];
+    return List<Offset>.of(quad);
   }
 
   static Offset _bilinear(List<Offset> quad, double u, double v) {
     final top = Offset.lerp(quad[0], quad[1], u)!;
     final bottom = Offset.lerp(quad[3], quad[2], u)!;
     return Offset.lerp(top, bottom, v)!;
-  }
-
-  static ({double x0, double y0, double x1, double y1})
-  _measureStandardArtBounds() {
-    const width = 252;
-    const height = 352;
-    final values = <int>[];
-    for (var y = 0; y < height; y++) {
-      for (var x = 0; x < width; x++) {
-        values.addAll([x, y, 0]);
-      }
-    }
-    final source = cv.Mat.fromList(height, width, cv.MatType.CV_16UC3, values);
-    final crop = ArtCropper.cropArt(source, ArtLayout.standard);
-    try {
-      var minX = width;
-      var minY = height;
-      var maxX = -1;
-      var maxY = -1;
-      final rows = crop.toList();
-      for (var y = 0; y < rows.length; y++) {
-        final row = rows[y];
-        for (var x = 0; x < row.length; x += 3) {
-          final px = row[x].toInt();
-          final py = row[x + 1].toInt();
-          if (px < minX) minX = px;
-          if (px > maxX) maxX = px;
-          if (py < minY) minY = py;
-          if (py > maxY) maxY = py;
-        }
-      }
-      return (
-        x0: minX / width,
-        y0: minY / height,
-        x1: (maxX + 1) / width,
-        y1: (maxY + 1) / height,
-      );
-    } finally {
-      crop.dispose();
-      source.dispose();
-    }
   }
 }
 
