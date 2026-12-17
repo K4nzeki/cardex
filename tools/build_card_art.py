@@ -150,9 +150,9 @@ def descriptor_bytes(crop: np.ndarray) -> tuple[bytes, bytes, bytes]:
         raise ValueError("art crop bin is entirely glare")
     color = weighted / denominator[..., None]
     channels = np.empty((4, 4, 3), dtype=np.uint8)
-    channels[..., 0] = np.clip(np.rint(color[..., 0] * 255 / 100), 0, 255)
-    channels[..., 1] = np.clip(np.rint(color[..., 1] + 128), 0, 255)
-    channels[..., 2] = np.clip(np.rint(color[..., 2] + 128), 0, 255)
+    channels[..., 0] = np.clip(np.rint(color[..., 0]), 0, 255)
+    channels[..., 1] = np.clip(np.rint(color[..., 1]), 0, 255)
+    channels[..., 2] = np.clip(np.rint(color[..., 2]), 0, 255)
     color_bytes = channels.reshape(-1).tobytes()
     return phash, dhash, color_bytes
 

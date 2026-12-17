@@ -25,7 +25,7 @@
       "layout": 0,
       "samples": [
         {
-          "color": "fff5fffff8fffffffffbffffffecfffff7ffffedfffff6fffff2fffff4ffffe9ffffeefffff8fffff5fffff5fffff3ff",
+          "color": "907581977897737f9c628293746c91927790836d967b768d837292a074937c6993876e97a07898a8759997759b92739c",
           "dhash": "4c5e4c6a28ca2f39",
           "height": 138,
           "kind": "reference",
@@ -33,7 +33,7 @@
           "width": 218
         },
         {
-          "color": "fff0fffff8fffffeffffffffffeafffff6fffff8fffff9fffff1fffff4ffffeefffff2fffff7fffff5fffff4ffffefff",
+          "color": "9170868c7894837e99708392776a948c768fbe788d9079888671959c7493a06e8f937291a27796a6759894749b906f9e",
           "dhash": "ac5fabc32b8a2e39",
           "height": 138,
           "kind": "photo",
@@ -47,7 +47,7 @@
       "layout": 1,
       "samples": [
         {
-          "color": "fffffbfffff3f9fff1d2ffe99fffe1ffffffffffffaeffdda5ffdfffffffffffffbeffded0ffe4ffffffffffffdcffea",
+          "color": "65877b678e73628f71528d693e8f618d868e798c8f448e5d41915f96839190848f4a8e5e528f64728e84798a80568d6a",
           "dhash": "f2968c9c8e869636",
           "height": 141,
           "kind": "reference",
@@ -55,7 +55,7 @@
           "width": 208
         },
         {
-          "color": "fffffffffff1ffffefffffeaffffecffffffffffffd4ffdcffffe8ffffffffffffebffdceeffe1fffffffffffffaffe8",
+          "color": "808482738d716d926f68906a7e866cca8093818c8b538f5c748968c37f9397858e5c8e5c5e9061808d85858a81628e68",
           "dhash": "76961c1c2cb696b6",
           "height": 141,
           "kind": "photo",
@@ -69,7 +69,7 @@
       "layout": 2,
       "samples": [
         {
-          "color": "fffffffff8fffffffffff0fffffbffffedfffff2fffff3fffffffffffefffff3ffffffffffffffffffffffffffffffff",
+          "color": "a7878fa5788fa2879a987097ab7b829e6d7f97728ab073949f8892b27e8aae73829c839394839f86889a7989949885a4",
           "dhash": "8e6ece68ac0ad474",
           "height": 296,
           "kind": "reference",
@@ -77,7 +77,7 @@
           "width": 212
         },
         {
-          "color": "fffffffff7ffffffffffebfffffbffffe9fffff1fffff0fffffffffffdfffff7ffffffffffffffffffffffffffffffff",
+          "color": "ba858fb47790b3879eae6b98be7b89b36983b2718cc5709aad8997c87d8bd07786ad8498a582a19b86a08d8897ad84a6",
           "dhash": "8c4e8c6c860ad539",
           "height": 296,
           "kind": "photo",

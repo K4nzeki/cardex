@@ -143,10 +143,15 @@ class ArtIndex {
     }
   }
 
-  List<ArtCandidate> topK(ArtDescriptor query, {int k = 30}) {
+  List<ArtCandidate> topK(
+    ArtDescriptor query, {
+    int k = 30,
+    ArtLayout? layout,
+  }) {
     if (!isAvailable || k <= 0) return const [];
     final candidates = <ArtCandidate>[];
     for (var i = 0; i < length; i++) {
+      if (layout != null && layouts[i] != layout) continue;
       final pBase = i * 8;
       final cBase = i * 48;
       var pHashDist = 0;

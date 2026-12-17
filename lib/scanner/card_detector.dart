@@ -519,16 +519,18 @@ abstract final class CardDetector {
   }
 
   static bool _fullyInFrame(List<cv.Point> q, int w, int h) {
-    // Evaluated in the full analysis (sensor) frame: the still-photo
-    // re-detection runs on the same sensor frame, so "fully in
-    // frame" must mean corners inside the sensor frame, not inside
-    // the portrait preview crop (measured on-device RMX3760: card
-    // fully visible on screen yet F failed under crop evaluation —
-    // the preview texture is rotated by the platform, so landscape
-    // crop math does not describe what's visible).
+    // Phase 2: Require a portrait-oriented card.
+    // Rotate frames to display orientation before checking shape;
+    // but here we check if the found quad is portrait.
+    // Portrait card ~ 63x88 (ratio 1.397).
+    final top = _len(q[0], q[1]);
+    final left = _len(q[0], q[3]);
+    final isPortrait = left > top;
+    
     final (mx, my) = minEdgeMargins(q, w, h);
     return mx >= ScannerConfig.kEdgeMarginFrac &&
-        my >= ScannerConfig.kEdgeMarginFrac;
+        my >= ScannerConfig.kEdgeMarginFrac &&
+        isPortrait;
   }
 
   static bool _shapeOk(List<cv.Point> q) => _anglesOk(q) && _sideRatiosOk(q);

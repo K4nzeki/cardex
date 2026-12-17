@@ -57,10 +57,9 @@ is rejected.
 4. Resize the CLAHE grayscale crop to `9 x 8` with `INTER_AREA`; pack
    `left > right` for every row as a 64-bit dHash.
 5. Resize the Lab crop to `4 x 4` with `INTER_AREA`, excluding glare
-   pixels. Pack each Lab channel as one byte:
-   `L = round(L * 255 / 100)`,
-   `a = round(a + 128)`,
-   `b = round(b + 128)`.
+   pixels. OpenCV's 8-bit `BGR2Lab` already returns L, a, b in 0–255.
+   Store those raw bytes directly (no double-transform):
+   `L = round(L)`, `a = round(a)`, `b = round(b)`.
    Clamp each result to `0..255`. This is 48 bytes.
 
 The descriptor is 8-byte pHash + 8-byte dHash + 48-byte colour layout.

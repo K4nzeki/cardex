@@ -650,8 +650,8 @@ class CardRecognizer {
         for (final candidate in artIndex.topK(
           descriptor,
           k: ScannerConfig.kArtTopK,
+          layout: layout,
         )) {
-          if (candidate.layout != layout) continue;
           final previous = byId[candidate.cardId];
           if (previous == null || candidate.similarity > previous.similarity) {
             byId[candidate.cardId] = candidate;

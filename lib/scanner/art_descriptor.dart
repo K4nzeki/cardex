@@ -114,6 +114,10 @@ class ArtDescriptor {
     }
   }
 
+  /// Build a 4×4 Lab colour layout from the art crop.
+  ///
+  /// OpenCV's 8-bit `BGR2Lab` already returns L, a, b in 0–255.
+  /// We store those raw bytes directly (no double-transform).
   static Uint8List _colorLayout(cv.Mat bgr, cv.Mat lab) {
     final bgrRows = bgr.toList();
     final labRows = lab.toList();
@@ -160,9 +164,9 @@ class ArtDescriptor {
           if (row[channel] <= 1e-6) {
             throw StateError('art crop bin is entirely glare');
           }
-          result[out++] = (row[channel] * 255 / 100).round().clamp(0, 255);
-          result[out++] = (row[channel + 1] + 128).round().clamp(0, 255);
-          result[out++] = (row[channel + 2] + 128).round().clamp(0, 255);
+          result[out++] = row[channel].round().clamp(0, 255);
+          result[out++] = row[channel + 1].round().clamp(0, 255);
+          result[out++] = row[channel + 2].round().clamp(0, 255);
         }
       }
       return result;
