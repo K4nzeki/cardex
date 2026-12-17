@@ -58,6 +58,7 @@ class _ScannerScreenState extends State<ScannerScreen>
   FingerprintIndex? _index;
   ArtIndex? _artIndex;
   TextRecognizer? _textRecognizer;
+  bool _ocrUnavailable = false;
 
   final ScanSaveGuard _saveGuard = ScanSaveGuard();
   String? _toastText;
@@ -197,12 +198,26 @@ class _ScannerScreenState extends State<ScannerScreen>
     if (_capturing) return;
     _frameCounter++;
     if (_frameCounter % ScannerConfig.kLiveFrameStride != 0) return;
-    if (image.planes.isEmpty) return;
+    if (image.width <= 0 || image.height <= 0 || image.planes.isEmpty) {
+      debugPrint(
+        '[CardexScan] dropping invalid camera frame '
+        'size=${image.width}x${image.height} planes=${image.planes.length}',
+      );
+      return;
+    }
     final plane = image.planes.first;
     final width = image.width;
     final height = image.height;
     final stride = plane.bytesPerRow;
     final y = plane.bytes;
+    final requiredBytes = (height - 1) * stride + width;
+    if (stride < width || y.length < requiredBytes) {
+      debugPrint(
+        '[CardexScan] dropping truncated camera Y plane '
+        'size=${width}x$height stride=$stride bytes=${y.length}',
+      );
+      return;
+    }
     final description = _controllerDescription;
     final rotationDegrees = description == null
         ? 0
@@ -378,6 +393,7 @@ class _ScannerScreenState extends State<ScannerScreen>
     if (c == null || _capturing || _indexLoading || _indexLoadError != null) {
       return;
     }
+    var stage = 'camera focus';
     _captureFailureHint = null;
     _capturing = true;
     try {
@@ -385,9 +401,20 @@ class _ScannerScreenState extends State<ScannerScreen>
       if (det != null) {
         final cx = det.quad.map((p) => p.x).reduce((a, b) => a + b) / 4;
         final cy = det.quad.map((p) => p.y).reduce((a, b) => a + b) / 4;
-        await c.setFocusPoint(Offset(cx, cy)).catchError((_) {});
+        try {
+          await c.setFocusPoint(Offset(cx, cy));
+        } on CameraException catch (error) {
+          debugPrint(
+            '[CardexScan] focus point unavailable; continuing: '
+            '${error.code}: ${error.description}',
+          );
+        }
       }
-      await c.stopImageStream().catchError((_) {});
+      stage = 'stopping camera stream';
+      if (c.value.isStreamingImages) {
+        await c.stopImageStream();
+      }
+      stage = 'taking picture';
       final file = await c.takePicture();
       final toResult = Stopwatch()..start();
       _scan.onEvent(const CaptureDone());
@@ -399,6 +426,7 @@ class _ScannerScreenState extends State<ScannerScreen>
         }),
       );
 
+      stage = 'recognizing still image';
       final artResult = await _recognizeStill(file.path);
       final result = artResult?.result;
       print(
@@ -412,6 +440,7 @@ class _ScannerScreenState extends State<ScannerScreen>
         setState(
           () => _hint = _captureFailureHint ?? 'Could not recognize this capture',
         );
+        stage = 'restarting camera stream';
         await _startStream();
         return;
       }
@@ -454,12 +483,16 @@ class _ScannerScreenState extends State<ScannerScreen>
       _pendingDiagnostics = null;
       if (diagnostics != null) unawaited(diagnostics());
     } catch (error, stackTrace) {
-      print('[CardexScan] still pipeline failed: $error');
+      final errorDetails = error is PlatformException
+          ? 'code=${error.code} message=${error.message} details=${error.details}'
+          : error.toString();
+      print('[CardexScan] still pipeline failed during $stage: $errorDetails');
       debugPrintStack(stackTrace: stackTrace);
       if (mounted) {
         _scan.onEvent(const StillCheckFailed());
-        _captureFailureHint = 'Scan failed: $error';
+        _captureFailureHint = 'Scan failed during $stage: $errorDetails';
         setState(() => _hint = _captureFailureHint);
+        stage = 'restarting camera stream';
         await _startStream();
       }
     } finally {
@@ -846,19 +879,42 @@ class _ScannerScreenState extends State<ScannerScreen>
       (parsed.nameGuess == null ? 0 : 1);
 
   Future<String> _recognizeOcrStrip(Uint8List encodedStrip) async {
+    if (_ocrUnavailable) return '';
     final recognizer = _textRecognizer;
     if (recognizer == null) return '';
-    final tmp = File(
-      '${(await getTemporaryDirectory()).path}/scan_ocr_${DateTime.now().microsecondsSinceEpoch}.jpg',
-    );
-    await tmp.writeAsBytes(encodedStrip, flush: true);
+    if (encodedStrip.isEmpty) {
+      throw StateError('OCR worker returned an empty image strip');
+    }
+    File? tmp;
     try {
+      final directory = await getTemporaryDirectory();
+      tmp = File(
+        '${directory.path}/scan_ocr_${DateTime.now().microsecondsSinceEpoch}.jpg',
+      );
+      await tmp.writeAsBytes(encodedStrip, flush: true);
       final recognized = await recognizer.processImage(
         InputImage.fromFilePath(tmp.path),
       );
       return recognized.text;
+    } on PlatformException catch (error, stackTrace) {
+      _ocrUnavailable = true;
+      debugPrint(
+        '[CardexScan] OCR platform channel failed; continuing without OCR: '
+        'code=${error.code} message=${error.message} details=${error.details}',
+      );
+      debugPrintStack(stackTrace: stackTrace);
+      return '';
     } finally {
-      await tmp.delete().catchError((_) => tmp);
+      final temporaryFile = tmp;
+      if (temporaryFile != null) {
+        try {
+          await temporaryFile.delete();
+        } on FileSystemException catch (error) {
+          debugPrint(
+            '[CardexScan] failed to remove temporary OCR image: $error',
+          );
+        }
+      }
     }
   }
 

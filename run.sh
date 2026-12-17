@@ -16,9 +16,6 @@ if ! command -v flutter >/dev/null 2>&1; then
   exit 1
 fi
 
-flutter clean
-flutter pub get
-
 # adb is not always on PATH either; Flutter needs it in PATH to see devices.
 if ! command -v adb >/dev/null 2>&1; then
   sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
