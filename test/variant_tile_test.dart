@@ -74,7 +74,7 @@ void main() {
     );
     await tester.pump();
     expect(find.byType(CardFace), findsOneWidget);
-    expect(find.text('Standard'), findsOneWidget);
+    expect(find.text('Normal'), findsOneWidget);
     expect(find.byIcon(CupertinoIcons.lock_fill), findsNothing);
   });
 }

@@ -18,6 +18,13 @@ import '../services/collection_change_notifier.dart';
 import '../services/ownership_service.dart';
 import '../services/pricing_service.dart';
 
+enum VariantMoveResult {
+  moved,
+  unchanged,
+  insufficientCopies,
+  customValueConflict,
+}
+
 /// The app's writable store: the user's binder only.
 ///
 /// Card data itself is NOT stored here. It ships as the bundled
@@ -309,6 +316,96 @@ class DatabaseService {
     } catch (_) {
       // Ownership bookkeeping must never break a successful write.
     }
+  }
+
+  Future<VariantMoveResult> moveCopies(
+    String cardId,
+    CardVariant fromVariant,
+    CardVariant toVariant,
+    int count, {
+    bool confirmCustomValueDiscard = false,
+    double? confirmedSourceCustomValue,
+    double? confirmedTargetCustomValue,
+  }) async {
+    if (count <= 0 || fromVariant == toVariant) {
+      return VariantMoveResult.unchanged;
+    }
+
+    final db = await database;
+    final result = await db.transaction<VariantMoveResult>((txn) async {
+      final sourceRows = await txn.query(
+        'collection',
+        columns: ['count', 'custom_value'],
+        where: 'card_id = ? AND variant = ?',
+        whereArgs: [cardId, fromVariant.dbKey],
+        limit: 1,
+      );
+      if (sourceRows.isEmpty) return VariantMoveResult.insufficientCopies;
+
+      final source = sourceRows.first;
+      final sourceCount = (source['count'] as num?)?.toInt() ?? 0;
+      if (sourceCount < count) return VariantMoveResult.insufficientCopies;
+      final sourceValue = (source['custom_value'] as num?)?.toDouble();
+
+      final targetRows = await txn.query(
+        'collection',
+        columns: ['count', 'custom_value'],
+        where: 'card_id = ? AND variant = ?',
+        whereArgs: [cardId, toVariant.dbKey],
+        limit: 1,
+      );
+      final target = targetRows.isEmpty ? null : targetRows.first;
+      final targetCount = (target?['count'] as num?)?.toInt() ?? 0;
+      final targetValue = (target?['custom_value'] as num?)?.toDouble();
+      if (sourceValue != null &&
+          targetValue != null &&
+          sourceValue != targetValue &&
+          (!confirmCustomValueDiscard ||
+              confirmedSourceCustomValue != sourceValue ||
+              confirmedTargetCustomValue != targetValue)) {
+        return VariantMoveResult.customValueConflict;
+      }
+
+      if (target == null) {
+        await txn.insert('collection', {
+          'card_id': cardId,
+          'variant': toVariant.dbKey,
+          'count': count,
+          'custom_value': sourceValue,
+        });
+      } else {
+        await txn.update(
+          'collection',
+          {
+            'count': targetCount + count,
+            'custom_value': targetValue ?? sourceValue,
+          },
+          where: 'card_id = ? AND variant = ?',
+          whereArgs: [cardId, toVariant.dbKey],
+        );
+      }
+
+      if (sourceCount == count) {
+        await txn.delete(
+          'collection',
+          where: 'card_id = ? AND variant = ?',
+          whereArgs: [cardId, fromVariant.dbKey],
+        );
+      } else {
+        await txn.update(
+          'collection',
+          {'count': sourceCount - count},
+          where: 'card_id = ? AND variant = ?',
+          whereArgs: [cardId, fromVariant.dbKey],
+        );
+      }
+      return VariantMoveResult.moved;
+    });
+
+    if (result == VariantMoveResult.moved) {
+      CollectionChangeNotifier.instance.notifyChanged();
+    }
+    return result;
   }
 
   /// `"cardId_variantKey" -> copies` for every owned finish.

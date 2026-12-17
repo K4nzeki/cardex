@@ -40,6 +40,45 @@ void main() {
     expect(h.variantUsed, 'holofoil');
   });
 
+  test(
+    'holo-only card ignores a zero normal quote and uses its holo price',
+    () async {
+      final card = CardModel(
+        id: 'test-holo-only',
+        cleanName: 'test',
+        displayName: 'Test',
+        setCode: 'TST',
+        setName: 'Test set',
+        number: '1',
+        normalizedNumber: '1',
+        rarity: 'Rare',
+        artist: 'Test',
+        imagePath: '',
+        expansionId: 'test',
+        hasNormal: false,
+        hasHolo: true,
+      );
+      final service = PricingService(
+        fetchJson: (uri, {apiKey}) async => (
+          200,
+          jsonEncode({
+            'pricing': {
+              'tcgplayer': {
+                'normal': {'marketPrice': 0},
+                'holofoil': {'marketPrice': 12.5},
+              },
+            },
+          }),
+          <String, String>{},
+        ),
+      );
+
+      final price = await service.fetchPriceForCard(card, CardVariant.normal);
+      expect(price?.usd, 12.5);
+      expect(price?.variantUsed, 'holofoil');
+    },
+  );
+
   test('reverse-holo card: reverse group chosen over normal', () {
     final pricing = _pricingOf(samples, 'swsh9-046');
     final p = parseTcgdexPricing(pricing, CardVariant.reverse);

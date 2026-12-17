@@ -70,7 +70,7 @@ class _CardDetailScreenState extends State<CardDetailScreen> {
   }
 
   String _variantLabel(CardVariant v) =>
-      v == CardVariant.normal ? 'Standard' : v.label;
+      v.label;
 
   @override
   Widget build(BuildContext context) {
@@ -127,14 +127,9 @@ class _CardDetailScreenState extends State<CardDetailScreen> {
     }
     final card = widget.card;
     final element = ElementColors.forCard(card.cleanName);
-    // Only variants the user OWNS are shown/selectable here; locked
-    // variants' data never reaches this screen.
-    final ownedVariants = CardVariant.availableOn(card)
-        .where((v) => (_counts['${card.id}_${v.dbKey}'] ?? 0) > 0)
-        .toList();
-    final variants = ownedVariants.isNotEmpty
-        ? ownedVariants
-        : CardVariant.availableOn(card);
+    // The card is already revealed here, so all known finishes plus Normal
+    // can be previewed and added from the quantity controls.
+    final variants = CardVariant.availableOn(card);
 
     return CupertinoPageScaffold(
       backgroundColor: AppTheme.background,

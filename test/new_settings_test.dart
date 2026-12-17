@@ -55,13 +55,12 @@ void main() {
       // All variants of the matched card are shown as tiles.
       expect(find.byType(VariantTile), findsWidgets);
 
-      // The card is not owned (fresh DB): every tile is locked and no
-      // price lookup fired for any locked variant.
-      // (selected variant is locked too => _alignSelection must not fetch)
+      // Normal is selectable for every card and may load its fallback
+      // printing price. Other unowned variants remain locked and price-free.
+      final normalPriceCalls = priceCalls;
       expect(
-        priceCalls,
-        0,
-        reason: 'no network price fetch for locked variants',
+        find.byKey(const ValueKey('variant-tile-normal-available')),
+        findsOneWidget,
       );
 
       // Tap a locked tile -> confirm dialog with the variant name.
@@ -78,7 +77,7 @@ void main() {
         find.byKey(const ValueKey('variant-tile-holo-locked')),
         findsOneWidget,
       );
-      expect(priceCalls, 0);
+      expect(priceCalls, normalPriceCalls);
 
       // Confirm: now owned, image may load and price fetch allowed.
       await tester.ensureVisible(lockedHolo);

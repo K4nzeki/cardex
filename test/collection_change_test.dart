@@ -64,6 +64,143 @@ void main() {
     }
   });
 
+  test(
+    'variant moves are atomic and preserve counts and custom values',
+    () async {
+      final db = DatabaseService.instance;
+      await db.addCopies('sv03.5-001', CardVariant.holo, 4, customValue: 10);
+      await db.addCopies('sv03.5-001', CardVariant.normal, 2, customValue: 20);
+      final initialTotal = await db.totalOwnedCopies();
+      final initialRevision = CollectionChangeNotifier.instance.revision.value;
+
+      expect(
+        await db.moveCopies(
+          'sv03.5-001',
+          CardVariant.holo,
+          CardVariant.holo,
+          1,
+        ),
+        VariantMoveResult.unchanged,
+      );
+      final unconfirmed = await db.moveCopies(
+        'sv03.5-001',
+        CardVariant.holo,
+        CardVariant.normal,
+        1,
+      );
+      expect(unconfirmed, VariantMoveResult.customValueConflict);
+      expect(await db.totalOwnedCopies(), initialTotal);
+      expect(CollectionChangeNotifier.instance.revision.value, initialRevision);
+
+      final movedOne = await db.moveCopies(
+        'sv03.5-001',
+        CardVariant.holo,
+        CardVariant.normal,
+        1,
+        confirmCustomValueDiscard: true,
+        confirmedSourceCustomValue: 10,
+        confirmedTargetCustomValue: 20,
+      );
+      expect(movedOne, VariantMoveResult.moved);
+
+      final movedSome = await db.moveCopies(
+        'sv03.5-001',
+        CardVariant.holo,
+        CardVariant.normal,
+        2,
+        confirmCustomValueDiscard: true,
+        confirmedSourceCustomValue: 10,
+        confirmedTargetCustomValue: 20,
+      );
+      expect(movedSome, VariantMoveResult.moved);
+
+      final movedAll = await db.moveCopies(
+        'sv03.5-001',
+        CardVariant.holo,
+        CardVariant.normal,
+        1,
+        confirmCustomValueDiscard: true,
+        confirmedSourceCustomValue: 10,
+        confirmedTargetCustomValue: 20,
+      );
+      expect(movedAll, VariantMoveResult.moved);
+
+      final items = await db.ownedItems();
+      expect(items, hasLength(1));
+      expect(items.single.$2.variant, CardVariant.normal);
+      expect(items.single.$2.count, 6);
+      expect(items.single.$2.customValue, 20);
+      expect(await db.totalOwnedCopies(), initialTotal);
+      expect(
+        CollectionChangeNotifier.instance.revision.value,
+        initialRevision + 3,
+      );
+    },
+  );
+
+  test(
+    'variant move carries source custom value into an empty target',
+    () async {
+      final db = DatabaseService.instance;
+      await db.addCopies('sv03.5-001', CardVariant.holo, 2, customValue: 7.5);
+
+      expect(
+        await db.moveCopies(
+          'sv03.5-001',
+          CardVariant.holo,
+          CardVariant.normal,
+          1,
+        ),
+        VariantMoveResult.moved,
+      );
+      final items = await db.ownedItems();
+      final source = items.singleWhere(
+        (entry) => entry.$2.variant == CardVariant.holo,
+      );
+      final target = items.singleWhere(
+        (entry) => entry.$2.variant == CardVariant.normal,
+      );
+      expect(source.$2.count, 1);
+      expect(source.$2.customValue, 7.5);
+      expect(target.$2.count, 1);
+      expect(target.$2.customValue, 7.5);
+    },
+  );
+
+  test(
+    'scanner and manual adds use Normal for regular and holo-only cards',
+    () async {
+      final db = DatabaseService.instance;
+      final regularCard = await db.cardById('sv03.5-001');
+      final holoOnlyCard = await db.cardById('base1-4');
+      expect(regularCard, isNotNull);
+      expect(holoOnlyCard, isNotNull);
+      final regular = regularCard!;
+      final holoOnly = holoOnlyCard!;
+      expect(holoOnly.hasNormal, isFalse);
+
+      final scannerSaveGuard = ScanSaveGuard();
+      await scannerSaveGuard.run(
+        () => db.addCopies(regular.id, CardVariant.normal, 1),
+      );
+      await scannerSaveGuard.run(
+        () => db.addCopies(holoOnly.id, CardVariant.normal, 1),
+      );
+
+      // Mirrors AddCardScreen's direct local write using its initial selection.
+      await db.addCopies(regular.id, CardVariant.defaultFor(regular), 1);
+      await db.addCopies(holoOnly.id, CardVariant.defaultFor(holoOnly), 1);
+
+      final items = await db.ownedItems();
+      for (final card in [regular, holoOnly]) {
+        final saved = items.where((entry) => entry.$1.id == card.id).toList();
+        expect(saved, hasLength(1));
+        expect(saved.single.$2.variant, CardVariant.normal);
+        expect(saved.single.$2.count, 2);
+      }
+    },
+  );
+
   test('scanner and manual writes refresh local items while prices are pending or fail', () async {
     final db = DatabaseService.instance;
     final card = await db.cardById('sv03.5-001');

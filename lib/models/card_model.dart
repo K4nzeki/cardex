@@ -298,8 +298,8 @@ class CardModel {
   int get hashCode => id.hashCode;
 }
 
-/// Card finishes (plan §5). [defaultFor] implements plan §8: when the
-/// normal finish does not exist, default straight to Holofoil.
+/// Card finishes (plan §5). Normal is the default collection variant even
+/// when the catalog does not list a normal printing for the card.
 enum CardVariant {
   normal('Normal'),
   holo('Holofoil'),
@@ -320,16 +320,20 @@ enum CardVariant {
         CardVariant.masterball => false,
       };
 
-  static List<CardVariant> availableOn(CardModel card) =>
-      values.where((v) => v.existsOn(card)).toList();
+  static List<CardVariant> availableOn(CardModel card) => [
+        CardVariant.normal,
+        ...values.where((v) => v != CardVariant.normal && v.existsOn(card)),
+      ];
 
-  /// This variant if it exists on [card], else the card's default.
+  /// Normal remains selectable even when it is absent from the catalog.
   CardVariant normalize(CardModel card) =>
-      existsOn(card) ? this : CardVariant.defaultFor(card);
+      this == CardVariant.normal || existsOn(card)
+          ? this
+          : CardVariant.defaultFor(card);
 
   /// Displayed/saved variant for [card] given collection [counts]
   /// (`cardId_variantKey -> copies`): the first variant the user
-  /// actually owns (Standard preferred, matching Collection's
+  /// actually owns (Normal preferred, matching Collection's
   /// ordering), else [defaultFor]. Browse tiles and Card details'
   /// opening variant both derive from this so the three screens
   /// agree; switching variants afterwards only previews locally.
@@ -348,19 +352,8 @@ enum CardVariant {
     return defaultFor(card);
   }
 
-  /// First existing finish in preference order — holo first because most
-  /// chase cards have no normal printing at all (plan §8).
+  /// Default collection finish. Other existing finishes remain selectable.
   static CardVariant defaultFor(CardModel card) {
-    for (final v in const [
-      CardVariant.holo,
-      CardVariant.reverse,
-      CardVariant.pokeball,
-      CardVariant.masterball,
-      CardVariant.normal,
-      CardVariant.firstEdition,
-    ]) {
-      if (v.existsOn(card)) return v;
-    }
     return CardVariant.normal;
   }
 

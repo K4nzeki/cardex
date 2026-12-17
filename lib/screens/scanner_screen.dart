@@ -720,7 +720,7 @@ class _ScannerScreenState extends State<ScannerScreen>
     final outcome = await _saveGuard.run(
       () => DatabaseService.instance.addCopies(
         card.id,
-        CardVariant.defaultFor(card),
+        CardVariant.normal,
         1,
       ),
     );

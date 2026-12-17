@@ -50,6 +50,14 @@ String? tcgplayerKeyFor(CardVariant v) => switch (v) {
       CardVariant.masterball => null,
     };
 
+CardVariant? variantForPricingKey(String key) => switch (key) {
+      'normal' => CardVariant.normal,
+      'holofoil' => CardVariant.holo,
+      'reverse-holofoil' => CardVariant.reverse,
+      '1st-edition' => CardVariant.firstEdition,
+      _ => null,
+    };
+
 const List<String> _fallbackOrder = <String>[
   'normal',
   'holofoil',
@@ -389,6 +397,40 @@ class PricingService {
   }
 
   Future<CardPrice?> fetchPriceForCard(
+    CardModel card,
+    CardVariant variant,
+  ) async {
+    final price = await _fetchPriceForCardVariant(card, variant);
+    if (variant != CardVariant.normal || card.hasNormal) return price;
+    if (price != null &&
+        price.hasUsd &&
+        variantForPricingKey(price.variantUsed) != CardVariant.normal) {
+      return price;
+    }
+
+    CardPrice? fallbackWithoutUsd;
+    for (final existingVariant in CardVariant.values.where(
+      (candidate) =>
+          candidate != CardVariant.normal && candidate.existsOn(card),
+    )) {
+      final candidate = await _fetchPriceForCardVariant(card, existingVariant);
+      if (candidate == null) continue;
+      final usedVariant = variantForPricingKey(candidate.variantUsed);
+      if (candidate.hasUsd && usedVariant != CardVariant.normal) {
+        return candidate;
+      }
+      if (candidate.hasAny && fallbackWithoutUsd == null) {
+        fallbackWithoutUsd = candidate;
+      }
+    }
+
+    if (fallbackWithoutUsd != null) return fallbackWithoutUsd;
+    return variantForPricingKey(price?.variantUsed ?? '') == CardVariant.normal
+        ? null
+        : price;
+  }
+
+  Future<CardPrice?> _fetchPriceForCardVariant(
     CardModel card,
     CardVariant variant,
   ) async {

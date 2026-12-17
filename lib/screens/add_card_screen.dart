@@ -59,7 +59,6 @@ class _AddCardScreenState extends State<AddCardScreen> {
       _matchedCard = widget.initialCard;
       _searchController.text =
           '${widget.initialCard!.displayName} ${widget.initialCard!.number}';
-      _selectedVariant = CardVariant.defaultFor(widget.initialCard!);
     } else {
       _searchController.text = 'Pikachu 025';
     }
@@ -73,21 +72,15 @@ class _AddCardScreenState extends State<AddCardScreen> {
     if (matched != null) _alignSelection(matched);
   }
 
-  /// Keep the selected (savable) variant owned: an owned variant is
-  /// preferred; otherwise the default. Prices load only for the
-  /// owned selected variant — never for locked ones.
+  /// Preserve the user's selection. Normal is selectable even when it is
+  /// not listed as a printing; other locked variants stay price-free.
   void _alignSelection(CardModel card) {
     final variants = CardVariant.availableOn(card);
-    if (variants.isEmpty) return;
-    var target = _selectedVariant;
-    if (!_isOwnedVariant(card, target) || !variants.contains(target)) {
-      target = variants.firstWhere(
-        (v) => _isOwnedVariant(card, v),
-        orElse: () => CardVariant.defaultFor(card),
-      );
+    if (!variants.contains(_selectedVariant)) {
+      _selectedVariant = CardVariant.normal;
     }
-    if (target != _selectedVariant) _selectedVariant = target;
-    if (_isOwnedVariant(card, _selectedVariant)) {
+    if (_selectedVariant == CardVariant.normal ||
+        _isOwnedVariant(card, _selectedVariant)) {
       _loadPriceFor(card, _selectedVariant);
     }
   }
@@ -107,7 +100,12 @@ class _AddCardScreenState extends State<AddCardScreen> {
     final seq = ++_searchSeq;
     if (clean.isEmpty) {
       if (!mounted) return;
-      setState(() => _matchedCard = null);
+      setState(() {
+        _matchedCard = null;
+        _selectedVariant = CardVariant.normal;
+        _price = null;
+        _priceLoading = false;
+      });
       return;
     }
 
@@ -120,9 +118,9 @@ class _AddCardScreenState extends State<AddCardScreen> {
       if (results.isNotEmpty) {
         _matchedCard = results.first;
         _unlockedHere.clear();
-        if (!_selectedVariant.existsOn(results.first)) {
-          _selectedVariant = CardVariant.defaultFor(results.first);
-        }
+        _selectedVariant = CardVariant.normal;
+        _price = null;
+        _priceLoading = false;
       } else {
         _matchedCard = null;
       }
@@ -144,6 +142,11 @@ class _AddCardScreenState extends State<AddCardScreen> {
     final card = _matchedCard;
     if (card == null) return;
     if (_isOwnedVariant(card, v)) {
+      setState(() => _selectedVariant = v);
+      _loadPriceFor(card, v);
+      return;
+    }
+    if (v == CardVariant.normal) {
       setState(() => _selectedVariant = v);
       _loadPriceFor(card, v);
       return;
@@ -217,7 +220,8 @@ class _AddCardScreenState extends State<AddCardScreen> {
     final p = _price;
     if (p == null) return null;
     final bits = <String>[];
-    if (p.variantUsed.isNotEmpty) bits.add(p.variantUsed);
+    final usedVariant = variantForPricingKey(p.variantUsed);
+    if (usedVariant != null) bits.add('${usedVariant.label} price');
     if (p.updatedAt != null) {
       final d = p.updatedAt!;
       bits.add(
@@ -238,13 +242,9 @@ class _AddCardScreenState extends State<AddCardScreen> {
         canReveal(_matchedCard!.id, CardAccessContext.addFlow);
     final card = revealInAddFlow ? _matchedCard : null;
     final element = card != null ? ElementColors.forCard(card.cleanName) : null;
-    // Every finish that actually exists on the matched printing.
-    // A matched card always has at least one (verified in catalog);
-    // fall back to normal only while nothing is matched yet.
+    // Show catalog finishes plus the always-selectable Normal variant.
     final availableVariants = card != null
-        ? (CardVariant.availableOn(card).isEmpty
-              ? const [CardVariant.normal]
-              : CardVariant.availableOn(card))
+        ? CardVariant.availableOn(card)
         : const [CardVariant.normal];
 
     return CupertinoPageScaffold(
@@ -548,9 +548,13 @@ class _AddCardScreenState extends State<AddCardScreen> {
                           child: VariantTile(
                             variant: variant,
                             ownedCard:
-                                (card != null && _isOwnedVariant(card, variant))
+                                (card != null &&
+                                    (_isOwnedVariant(card, variant) ||
+                                        variant == CardVariant.normal))
                                 ? card
                                 : null,
+                            isOwned: card != null &&
+                                _isOwnedVariant(card, variant),
                             onTap: card != null
                                 ? () => _onVariantTileTap(variant)
                                 : null,

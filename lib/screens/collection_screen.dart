@@ -517,9 +517,18 @@ class _CollectionScreenState extends State<CollectionScreen> {
   Widget _buildCardTile(CardModel card, CollectionItem item) {
     final element = ElementColors.forCard(card.cleanName);
     final key = '${card.id}_${item.variant.dbKey}';
+    final price = _prices[key];
     final usd = item.customValue ?? _prices[key]?.usd;
+    final pricedVariant =
+        item.customValue == null && price != null
+            ? variantForPricingKey(price.variantUsed)
+            : null;
+    final priceVariantSuffix = pricedVariant != null &&
+            pricedVariant != item.variant
+        ? ' · ${pricedVariant.label}'
+        : '';
     final priceLabel = usd != null
-        ? AppTheme.formatCurrency(usd)
+        ? '${AppTheme.formatCurrency(usd)}$priceVariantSuffix'
         : (_prices.containsKey(key) ? '—' : '…');
 
     return GestureDetector(
@@ -659,12 +668,28 @@ class _CollectionScreenState extends State<CollectionScreen> {
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            '#${card.number} · ${item.variant == CardVariant.normal ? 'Standard' : item.variant.label}',
+                            '#${card.number} · ${item.variant.label}',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
                               fontSize: 11,
                               color: AppTheme.textSecondary,
+                            ),
+                          ),
+                          CupertinoButton(
+                            padding: EdgeInsets.zero,
+                            minimumSize: const Size(0, 20),
+                            onPressed: () => _editVariant(card, item),
+                            child: const Align(
+                              alignment: Alignment.centerLeft,
+                              child: Text(
+                                'Edit variant',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                  color: AppTheme.brandIndigo,
+                                ),
+                              ),
                             ),
                           ),
                         ],
@@ -683,5 +708,211 @@ class _CollectionScreenState extends State<CollectionScreen> {
         ),
       ),
     );
+  }
+
+  Future<void> _editVariant(CardModel card, CollectionItem item) async {
+    final variants = <CardVariant>{
+      CardVariant.normal,
+      ...CardVariant.availableOn(card),
+      for (final (ownedCard, ownedItem) in _items)
+        if (ownedCard.id == card.id) ownedItem.variant,
+    }.toList();
+    final target = await showCupertinoModalPopup<CardVariant>(
+      context: context,
+      builder: (context) => CupertinoActionSheet(
+        title: const Text('Edit variant'),
+        actions: [
+          for (final variant in variants)
+            CupertinoActionSheetAction(
+              onPressed: () => Navigator.of(context).pop(variant),
+              child: Text(
+                variant == item.variant
+                    ? '${variant.label} (current)'
+                    : variant.label,
+              ),
+            ),
+        ],
+        cancelButton: CupertinoActionSheetAction(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+      ),
+    );
+    if (!mounted || target == null || target == item.variant) return;
+
+    final count = item.count > 1 ? await _chooseMoveCount(item.count) : 1;
+    if (!mounted || count == null) return;
+
+    var result = await _moveCopies(
+      card.id,
+      item.variant,
+      target,
+      count,
+    );
+    if (!mounted || result == null) return;
+    if (result == VariantMoveResult.customValueConflict) {
+      final currentItems = await _db.ownedItems();
+      if (!mounted) return;
+      double? sourceValue;
+      double? targetValue;
+      for (final (currentCard, currentItem) in currentItems) {
+        if (currentCard.id != card.id) continue;
+        if (currentItem.variant == item.variant) {
+          sourceValue = currentItem.customValue;
+        } else if (currentItem.variant == target) {
+          targetValue = currentItem.customValue;
+        }
+      }
+      final sourceValueLabel = sourceValue == null
+          ? 'No custom value'
+          : AppTheme.formatCurrency(sourceValue);
+      final targetValueLabel = targetValue == null
+          ? 'No custom value'
+          : AppTheme.formatCurrency(targetValue);
+      final confirmed = await showCupertinoDialog<bool>(
+        context: context,
+        builder: (context) => CupertinoAlertDialog(
+          title: const Text('Keep target custom value?'),
+          content: Text(
+            'The moved copies have a custom value of '
+            '$sourceValueLabel. The ${target.label} '
+            'copies already use $targetValueLabel. '
+            'Moving will keep the target value and discard the source value '
+            'for these copies.',
+          ),
+          actions: [
+            CupertinoDialogAction(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text('Cancel'),
+            ),
+            CupertinoDialogAction(
+              isDestructiveAction: true,
+              onPressed: () => Navigator.of(context).pop(true),
+              child: const Text('Move anyway'),
+            ),
+          ],
+        ),
+      );
+      if (!mounted || confirmed != true) return;
+      result = await _moveCopies(
+        card.id,
+        item.variant,
+        target,
+        count,
+        confirmCustomValueDiscard: true,
+        confirmedSourceCustomValue: sourceValue,
+        confirmedTargetCustomValue: targetValue,
+      );
+      if (!mounted || result == null) return;
+    }
+
+    if (result == VariantMoveResult.insufficientCopies ||
+        result == VariantMoveResult.customValueConflict) {
+      await showCupertinoDialog<void>(
+        context: context,
+        builder: (context) => CupertinoAlertDialog(
+          title: const Text('Could not edit variant'),
+          content: const Text(
+            'The collection changed while editing. Please try again.',
+          ),
+          actions: [
+            CupertinoDialogAction(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('OK'),
+            ),
+          ],
+        ),
+      );
+    }
+  }
+
+  Future<int?> _chooseMoveCount(int maxCount) {
+    var selectedCount = 1;
+    return showCupertinoDialog<int>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) => CupertinoAlertDialog(
+          title: const Text('How many copies?'),
+          content: Padding(
+            padding: const EdgeInsets.only(top: 14),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                CupertinoButton(
+                  padding: EdgeInsets.zero,
+                  onPressed: selectedCount > 1
+                      ? () => setDialogState(() => selectedCount--)
+                      : null,
+                  child: const Icon(CupertinoIcons.minus_circle),
+                ),
+                SizedBox(
+                  width: 72,
+                  child: Text(
+                    '$selectedCount of $maxCount',
+                    textAlign: TextAlign.center,
+                  ),
+                ),
+                CupertinoButton(
+                  padding: EdgeInsets.zero,
+                  onPressed: selectedCount < maxCount
+                      ? () => setDialogState(() => selectedCount++)
+                      : null,
+                  child: const Icon(CupertinoIcons.plus_circle),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            CupertinoDialogAction(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('Cancel'),
+            ),
+            CupertinoDialogAction(
+              isDefaultAction: true,
+              onPressed: () => Navigator.of(context).pop(selectedCount),
+              child: const Text('Continue'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<VariantMoveResult?> _moveCopies(
+    String cardId,
+    CardVariant fromVariant,
+    CardVariant toVariant,
+    int count, {
+    bool confirmCustomValueDiscard = false,
+    double? confirmedSourceCustomValue,
+    double? confirmedTargetCustomValue,
+  }) async {
+    try {
+      return await _db.moveCopies(
+        cardId,
+        fromVariant,
+        toVariant,
+        count,
+        confirmCustomValueDiscard: confirmCustomValueDiscard,
+        confirmedSourceCustomValue: confirmedSourceCustomValue,
+        confirmedTargetCustomValue: confirmedTargetCustomValue,
+      );
+    } on Exception catch (error) {
+      if (!mounted) return null;
+      await showCupertinoDialog<void>(
+        context: context,
+        builder: (context) => CupertinoAlertDialog(
+          title: const Text('Could not edit variant'),
+          content: Text('The collection was not changed: $error'),
+          actions: [
+            CupertinoDialogAction(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('OK'),
+            ),
+          ],
+        ),
+      );
+      return null;
+    }
   }
 }

@@ -156,27 +156,34 @@ void main() {
     });
   });
 
-  group('CardVariant defaults (§7/§8)', () {
-    test('SIR Charizard ex defaults to Holo (no Normal exists)', () {
-      const card = CardModel(
-        id: 'sv03.5-199',
-        cleanName: 'charizard ex',
-        displayName: 'Charizard ex',
-        setCode: 'MEW',
-        setName: '151',
-        number: '199',
-        normalizedNumber: '199',
-        printedTotal: 165,
-        rarity: 'Special illustration rare',
-        artist: 'Test',
-        releaseDate: '2023-09-22',
-        imagePath: '',
-        hasNormal: false,
-        hasHolo: true,
-      );
-      expect(CardVariant.defaultFor(card), CardVariant.holo);
-      expect(CardVariant.availableOn(card), [CardVariant.holo]);
-    });
+  group('CardVariant defaults', () {
+    test(
+      'SIR Charizard ex defaults to Normal despite missing Normal printing',
+      () {
+        const card = CardModel(
+          id: 'sv03.5-199',
+          cleanName: 'charizard ex',
+          displayName: 'Charizard ex',
+          setCode: 'MEW',
+          setName: '151',
+          number: '199',
+          normalizedNumber: '199',
+          printedTotal: 165,
+          rarity: 'Special illustration rare',
+          artist: 'Test',
+          releaseDate: '2023-09-22',
+          imagePath: '',
+          hasNormal: false,
+          hasHolo: true,
+        );
+        expect(CardVariant.defaultFor(card), CardVariant.normal);
+        expect(CardVariant.availableOn(card), [
+          CardVariant.normal,
+          CardVariant.holo,
+        ]);
+        expect(CardVariant.normal.normalize(card), CardVariant.normal);
+      },
+    );
     test('151 Pikachu reverse pill', () {
       const card = CardModel(
         id: 'sv03.5-025',

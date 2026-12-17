@@ -5,9 +5,8 @@ import '../models/card_model.dart';
 import 'card_back.dart';
 import 'card_face.dart';
 
-/// Label for a variant pill/tile: Normal is shown as "Standard" app-wide.
-String variantDisplayLabel(CardVariant v) =>
-    v == CardVariant.normal ? 'Standard' : v.label;
+/// Label for a variant pill/tile.
+String variantDisplayLabel(CardVariant v) => v.label;
 
 /// One variant in the add-card variant picker, with exactly two states:
 ///
@@ -16,9 +15,10 @@ String variantDisplayLabel(CardVariant v) =>
 ///   branch structurally cannot show a price or metadata because it
 ///   never receives a [CardModel] (no image URL, no price, nothing).
 class VariantTile extends StatelessWidget {
-  /// Set only when owned: the full card so the real image can render.
+  /// Full card for an owned or otherwise selectable variant.
   final CardModel? ownedCard;
   final CardVariant variant;
+  final bool isOwned;
 
   /// Tap handler. For locked tiles the caller shows the
   /// "Add {variant} to your collection?" confirm dialog.
@@ -28,6 +28,7 @@ class VariantTile extends StatelessWidget {
     super.key,
     required this.variant,
     this.ownedCard,
+    this.isOwned = true,
     this.onTap,
   });
 
@@ -37,6 +38,7 @@ class VariantTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final label = variantDisplayLabel(variant);
     final card = ownedCard;
+    final state = _locked ? 'locked' : (isOwned ? 'owned' : 'available');
     final child = _locked
         ? Column(
             mainAxisSize: MainAxisSize.min,
@@ -84,7 +86,7 @@ class VariantTile extends StatelessWidget {
           );
     return GestureDetector(
       key: ValueKey(
-        'variant-tile-${variant.dbKey}-${_locked ? 'locked' : 'owned'}',
+        'variant-tile-${variant.dbKey}-$state',
       ),
       onTap: onTap,
       child: child,
