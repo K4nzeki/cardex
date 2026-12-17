@@ -84,6 +84,8 @@ class _ScannerScreenState extends State<ScannerScreen>
   bool _scanNextSaving = false;
   bool _scanNextSaved = false;
   Uint8List? _capturedRectifiedBytes;
+  Future<void> Function()? _pendingDiagnostics;
+  int _lastMatchElapsedMs = 0;
 
   @override
   void initState() {
@@ -372,8 +374,8 @@ class _ScannerScreenState extends State<ScannerScreen>
         await c.setFocusPoint(Offset(cx, cy)).catchError((_) {});
       }
       await c.stopImageStream().catchError((_) {});
-      final swAll = Stopwatch()..start();
       final file = await c.takePicture();
+      final toResult = Stopwatch()..start();
       _scan.onEvent(const CaptureDone());
       if (!mounted) return;
       setState(() => _flashGreen = true);
@@ -386,9 +388,8 @@ class _ScannerScreenState extends State<ScannerScreen>
       final artResult = await _recognizeStill(file.path);
       final result = artResult?.result;
       print(
-        '[CardexScan] still result: ${result == null ? "null (re-detect failed)" : "${result.confidence.name} best=${result.best?.id} alts=${result.alternatives.length} parsed=${result.parsed}"} in ${swAll.elapsedMilliseconds}ms',
+        '[CardexScan] still result: ${result == null ? "null (re-detect failed)" : "${result.confidence.name} best=${result.best?.id} alts=${result.alternatives.length} parsed=${result.parsed}"}',
       );
-      swAll.stop();
       if (!mounted) return;
 
       if (result == null) {
@@ -411,214 +412,283 @@ class _ScannerScreenState extends State<ScannerScreen>
           _panelMarketUsd = null;
           _panelPriceLoading = true;
         });
+        final timings = result.timingsMs;
+        print(
+          '[CardexScan] timings: '
+          'decode=${timings['decode'] ?? 0}ms '
+          'detect=${timings['detect'] ?? 0}ms '
+          'warp=${timings['warp'] ?? 0}ms '
+          'match=${_lastMatchElapsedMs}ms '
+          'ocr=${timings['ocr'] ?? 0}ms '
+          'toResult=${toResult.elapsedMilliseconds}ms',
+        );
+        final diagnostics = _pendingDiagnostics;
+        _pendingDiagnostics = null;
+        if (diagnostics != null) unawaited(diagnostics());
         unawaited(_loadPanelPrice(result.best!));
         return;
       }
       await _showResultSheet(result);
       await _dismissResult();
-    } catch (_) {
+    } catch (error, stackTrace) {
+      print('[CardexScan] still pipeline failed: $error');
+      debugPrintStack(stackTrace: stackTrace);
       if (mounted) {
         _scan.onEvent(const StillCheckFailed());
         await _startStream();
       }
     } finally {
       _capturing = false;
+      final worker = _worker;
+      if (worker != null && !worker.isDead) {
+        unawaited(
+          worker.releaseStill().catchError((error) {
+            print('[CardexScan] could not release cached still: $error');
+          }),
+        );
+      }
     }
   }
 
-  /// Still pipeline: re-detect on the full-res still → warp → OCR
-  /// strips → fingerprint + resolver → [ScanResult].
+  /// Still pipeline: isolate decode/detection/warp/descriptors, then
+  /// main-isolate search and platform-channel OCR only when needed.
   /// Returns null when re-detection fails (still-check failure).
   Future<ArtRecognitionResult?> _recognizeStill(String stillPath) async {
-    final timings = <String, int>{};
-    final sw = Stopwatch()..start();
     final bytes = await File(stillPath).readAsBytes();
-    final still = cv.imdecode(bytes, cv.IMREAD_COLOR);
-    if (still.isEmpty) {
-      still.dispose();
+    final worker = _worker;
+    final processed = worker == null || worker.isDead
+        ? await ScannerWorker.processStill(
+            bytes,
+            includeDebugStill: kDebugMode && _showDebug,
+          )
+        : await worker.processStillPhoto(
+            bytes,
+            includeDebugStill: kDebugMode && _showDebug,
+          );
+    final stageTimings = _workerTimings(processed['timings']);
+    if (processed['detected'] != true) {
+      print(
+        '[CardexScan] still re-detect failed: '
+        '${processed['reason'] ?? CardDetector.lastDiagnostics ?? 'no card outline'}',
+      );
       return null;
     }
-    final gray = cv.cvtColor(still, cv.COLOR_BGR2GRAY);
-    final yBytes = CardRectifier.matToUint8List(gray);
-    final det = CardDetector.detectCard(
-      yBytes,
-      gray.width,
-      gray.height,
-      gray.width,
-    );
-    timings['detect'] = sw.elapsedMilliseconds;
+    final detectionData = (processed['detection'] as Map)
+        .cast<String, Object?>();
+    final det = _detectionFromWorker(detectionData);
     print(
-      '[CardexScan] still re-detect: ${det == null ? "FAILED (no quad on still)" : "found passes=${det.passesGates}"} (${timings['detect']}ms, still=${gray.width}x${gray.height})',
+      '[CardexScan] still re-detect: found passes=${det.passesGates} '
+      '(${stageTimings['detect'] ?? 0}ms)',
     );
     if (!ArtMatcher.acceptsStill(det)) {
-      if (kDebugMode && _showDebug) {
-        await ScanDiagnostics.write(
-          still: still,
-          detection: det,
-          decision: 'gate-fail',
-          timings: timings,
-          candidates: const [],
-          candidateCards: const [],
-          result: ScanResult(
-            confidence: ScanConfidence.low,
-            parsed: const ParsedCardText(),
-            timingsMs: timings,
-          ),
-          parsed: const ParsedCardText(),
-          ocrRan: false,
-          layout: ArtLayout.standard,
-          orientation: 0,
-          similarity0: -1,
-          similarity180: -1,
-          descriptor: null,
-          oldFingerprint: null,
-          oldFingerprintDistances: const {},
-        );
-      }
-      gray.dispose();
-      still.dispose();
+      print('[CardexScan] still re-detect rejected by quality gates');
       return null;
     }
-    final validDet = det!;
-
-    sw.reset();
-    // Detected quad is normalized; convert to still pixels.
-    final q = [
-      for (final p in validDet.quad)
-        cv.Point((p.x * still.width).round(), (p.y * still.height).round()),
-    ];
-    // Full-card image (captured thumbnail + OCR) uses the margin warp
-    // so the whole card edge is visible. The art path stays on the
-    // calibrated warp because art matching thresholds were calibrated
-    // on the old (shrunk) rectangle.
-    final srcSize = (still.width, still.height);
-    final artRectified = CardRectifier.rectify(
-      still,
-      q,
-      shrink: ScannerConfig.kRectifyShrink,
-    );
-    final legacyRectified = CardRectifier.rectify(still, q);
-    final ocrRectified = CardRectifier.rectify(
-      still,
-      q,
-      outWidth: ScannerConfig.kOcrWarpWidth,
-      margin: ScannerConfig.kFullCardMargin,
-      srcWidth: srcSize.$1,
-      srcHeight: srcSize.$2,
-    );
-    for (final p in q) {
-      p.dispose();
-    }
-    gray.dispose();
-    timings['warp'] = sw.elapsedMilliseconds;
 
     final index = _index;
     if (index == null) {
-      still.dispose();
-      artRectified.dispose();
-      legacyRectified.dispose();
-      ocrRectified.dispose();
       return null;
     }
 
-    // Captured-photo thumbnail for post-scan verification (display only).
-    // Use the full-card (margin) image so the whole card edge is shown.
-    try {
-      final (_, bytes) = cv.imencode('.jpg', ocrRectified);
-      _capturedRectifiedBytes = Uint8List.fromList(bytes);
-    } catch (_) {
-      _capturedRectifiedBytes = null;
+    final matchJpeg = processed['matchJpeg'] as Uint8List;
+    final displayJpeg = processed['displayJpeg'] as Uint8List;
+    _capturedRectifiedBytes = Uint8List.fromList(displayJpeg);
+    final artRectified = cv.imdecode(matchJpeg, cv.IMREAD_COLOR);
+    if (artRectified.isEmpty) {
+      artRectified.dispose();
+      throw StateError('worker returned an invalid matching warp');
     }
-
+    final descriptors0 = _descriptorsFromWorker(processed['descriptors0']);
     final recognizer = CardRecognizer(index);
-    final artResult = await recognizer.recognizeArtwork(
-      rectifiedBgr: artRectified,
-      legacyRectifiedBgr: legacyRectified,
-      artIndex: _artIndex ?? ArtIndex.empty(),
-      cardsByIds: CardCatalogMatcher.instance.cardsByIds,
-      ocr: () => _ocrStrips(ocrRectified),
-      resolveOcr: CardCandidateResolver.resolve,
-      timingsMs: timings,
+    final matchStopwatch = Stopwatch()..start();
+    try {
+      final artResult = await recognizer.recognizeArtwork(
+        rectifiedBgr: artRectified,
+        // The calibrated matching warp is also used for legacy fallback;
+        // the worker creates the original no-shrink warp only if needed.
+        legacyRectifiedBgr: artRectified,
+        legacyRectifiedBgrProvider: worker != null && !worker.isDead
+            ? () async {
+                final jpeg = await worker.processLegacyWarpCached();
+                final legacy = cv.imdecode(jpeg, cv.IMREAD_COLOR);
+                if (legacy.isEmpty) {
+                  legacy.dispose();
+                  throw StateError('worker returned an invalid legacy warp');
+                }
+                return legacy;
+              }
+            : null,
+        artIndex: _artIndex ?? ArtIndex.empty(),
+        cardsByIds: CardCatalogMatcher.instance.cardsByIds,
+        ocr: () => _ocrStrips(displayJpeg),
+        resolveOcr: CardCandidateResolver.resolve,
+        descriptors0: descriptors0,
+        descriptors180: () async {
+          final currentWorker = _worker;
+          final rawDescriptors = currentWorker != null && !currentWorker.isDead
+              ? await currentWorker.processArt180Cached()
+              : await ScannerWorker.processArt180(matchJpeg);
+          return _descriptorsFromWorker(rawDescriptors);
+        },
+        timingsMs: stageTimings,
+      );
+      _lastMatchElapsedMs =
+          matchStopwatch.elapsedMilliseconds -
+          (artResult.result.timingsMs['ocr'] ?? 0);
+      if (kDebugMode &&
+          _showDebug &&
+          processed['debugStillJpeg'] is Uint8List) {
+        _pendingDiagnostics = () => _writeStillDiagnostics(
+          debugStillJpeg: processed['debugStillJpeg'] as Uint8List,
+          matchJpeg: matchJpeg,
+          detection: det,
+          artResult: artResult,
+          timings: {...stageTimings, 'match': _lastMatchElapsedMs},
+          index: index,
+        );
+      }
+      return artResult;
+    } finally {
+      artRectified.dispose();
+    }
+  }
+
+  Map<String, int> _workerTimings(Object? raw) {
+    if (raw is! Map) return <String, int>{};
+    return {
+      for (final entry in raw.entries)
+        if (entry.key is String && entry.value is num)
+          entry.key as String: (entry.value as num).toInt(),
+    };
+  }
+
+  DetectionResult _detectionFromWorker(Map<String, Object?> data) {
+    final quad = (data['quad'] as List)
+        .map((point) => point as List)
+        .map(
+          (point) => NormPoint(
+            (point[0] as num).toDouble(),
+            (point[1] as num).toDouble(),
+          ),
+        )
+        .toList(growable: false);
+    return DetectionResult(
+      quad: quad,
+      gateSharpness: data['gateSharpness'] as bool,
+      gateExposure: data['gateExposure'] as bool,
+      gateGlare: data['gateGlare'] as bool,
+      gateSize: data['gateSize'] as bool,
+      gateInFrame: data['gateInFrame'] as bool,
+      gateShape: data['gateShape'] as bool,
+      sharpness: (data['sharpness'] as num).toDouble(),
+      meanLuma: (data['meanLuma'] as num).toDouble(),
+      glareFrac: (data['glareFrac'] as num).toDouble(),
+      areaFrac: (data['areaFrac'] as num).toDouble(),
+      detectMs: (data['detectMs'] as num).toInt(),
+      minMarginX: (data['minMarginX'] as num).toDouble(),
+      minMarginY: (data['minMarginY'] as num).toDouble(),
     );
-    final result = artResult.result;
-    timings['total'] = sw.elapsedMilliseconds;
-    timings['art'] = (timings['art0'] ?? 0) + (timings['art180'] ?? 0);
-    timings['index'] = timings['art']!;
-    timings['verify'] = 0;
-    if (kDebugMode && _showDebug) {
-      final layout = artResult.candidates.isEmpty
-          ? ArtLayout.standard
-          : artResult.candidates.first.layout;
-      final oriented = artResult.orientation == 180
-          ? CardRectifier.rotate180(artRectified)
-          : null;
-      final crop = ArtCropper.cropArt(oriented ?? artRectified, layout);
-      final normalized = ArtDescriptor.normalizeGray(crop);
-      final rotatedForDiagnostics = CardRectifier.rotate180(artRectified);
-      final rotatedCrop = ArtCropper.cropArt(rotatedForDiagnostics, layout);
-      final normalized180 = ArtDescriptor.normalizeGray(rotatedCrop);
-      final descriptor = ArtDescriptor.fromCrop(crop);
-      final oldFingerprint = CardRecognizer(index)
-          .fingerprintRectified(legacyRectified);
+  }
+
+  List<ArtDescriptor> _descriptorsFromWorker(Object? raw) {
+    if (raw is! List) {
+      throw StateError('still worker returned no art descriptors');
+    }
+    return [
+      for (final entry in raw)
+        if (entry is Map)
+          ArtDescriptor(
+            phash: entry['phash'] as Uint8List,
+            dhash: entry['dhash'] as Uint8List,
+            color: entry['color'] as Uint8List,
+          )
+        else
+          throw StateError('still worker returned an invalid descriptor'),
+    ];
+  }
+
+  Future<void> _writeStillDiagnostics({
+    required Uint8List debugStillJpeg,
+    required Uint8List matchJpeg,
+    required DetectionResult detection,
+    required ArtRecognitionResult artResult,
+    required Map<String, int> timings,
+    required FingerprintIndex index,
+  }) async {
+    final still = cv.imdecode(debugStillJpeg, cv.IMREAD_COLOR);
+    final rectified = cv.imdecode(matchJpeg, cv.IMREAD_COLOR);
+    if (still.isEmpty || rectified.isEmpty) {
+      still.dispose();
+      rectified.dispose();
+      print('[CardexScan] debug diagnostics skipped: invalid worker preview');
+      return;
+    }
+    final layout = artResult.candidates.isEmpty
+        ? ArtLayout.standard
+        : artResult.candidates.first.layout;
+    final oriented = artResult.orientation == 180
+        ? CardRectifier.rotate180(rectified)
+        : null;
+    final crop = ArtCropper.cropArt(oriented ?? rectified, layout);
+    final normalized = ArtDescriptor.normalizeGray(crop);
+    final rotated = CardRectifier.rotate180(rectified);
+    final rotatedCrop = ArtCropper.cropArt(rotated, layout);
+    final normalized180 = ArtDescriptor.normalizeGray(rotatedCrop);
+    final descriptor = ArtDescriptor.fromCrop(crop);
+    final oldFingerprint = CardRecognizer(index)
+        .fingerprintRectified(rectified);
+    try {
       final candidateCards = await CardCatalogMatcher.instance.cardsByIds(
-        artResult.candidates.take(10).map((c) => c.cardId),
+        artResult.candidates.take(10).map((candidate) => candidate.cardId),
       );
       final oldDistances = <String, int>{};
       for (final candidate in artResult.candidates.take(10)) {
-        final idx = _index?.ids.indexOf(candidate.cardId) ?? -1;
-        if (idx >= 0) {
+        final candidateIndex = index.ids.indexOf(candidate.cardId);
+        if (candidateIndex >= 0) {
           oldDistances[candidate.cardId] = Fingerprint.hamming(
             oldFingerprint,
-            _index!.fingerprintAt(idx),
+            index.fingerprintAt(candidateIndex),
           );
         }
       }
-      try {
-        await ScanDiagnostics.write(
-          still: still,
-          detection: validDet,
-          decision: artResult.decision.name,
-          timings: timings,
-          candidates: artResult.candidates,
-          candidateCards: candidateCards,
-          result: result,
-          parsed: artResult.parsed,
-          ocrRan: artResult.ocrRan,
-          layout: layout,
-          orientation: artResult.orientation,
-          similarity0: artResult.similarity0,
-          similarity180: artResult.similarity180,
-          descriptor: descriptor,
-          oldFingerprint: oldFingerprint,
-          oldFingerprintDistances: oldDistances,
-          rectified: artRectified,
-          artCrop: normalized,
-          artCrop180: normalized180,
-        );
-      } finally {
-        normalized.dispose();
-        crop.dispose();
-        oriented?.dispose();
-        normalized180.dispose();
-        rotatedCrop.dispose();
-        rotatedForDiagnostics.dispose();
-      }
+      await ScanDiagnostics.write(
+        still: still,
+        detection: detection,
+        decision: artResult.decision.name,
+        timings: timings,
+        candidates: artResult.candidates,
+        candidateCards: candidateCards,
+        result: artResult.result,
+        parsed: artResult.parsed,
+        ocrRan: artResult.ocrRan,
+        layout: layout,
+        orientation: artResult.orientation,
+        similarity0: artResult.similarity0,
+        similarity180: artResult.similarity180,
+        descriptor: descriptor,
+        oldFingerprint: oldFingerprint,
+        oldFingerprintDistances: oldDistances,
+        rectified: rectified,
+        artCrop: normalized,
+        artCrop180: normalized180,
+      );
+    } finally {
+      normalized.dispose();
+      crop.dispose();
+      oriented?.dispose();
+      normalized180.dispose();
+      rotatedCrop.dispose();
+      rotated.dispose();
+      rectified.dispose();
+      still.dispose();
     }
-    still.dispose();
-    artRectified.dispose();
-    legacyRectified.dispose();
-    ocrRectified.dispose();
-    return artResult;
   }
 
   Future<void> _loadPanelPrice(CardModel card) async {
     final requestedId = card.id;
     try {
       final price = await PricingService.instance
-          .fetchPriceForCard(
-            card,
-            CardVariant.defaultFor(card),
-          )
+          .fetchPriceForCard(card, CardVariant.defaultFor(card))
           .timeout(const Duration(seconds: 8));
       if (!mounted || _activeArtResult?.result.best?.id != requestedId) return;
       setState(() {
@@ -662,11 +732,13 @@ class _ScannerScreenState extends State<ScannerScreen>
       return;
     }
     setState(() => _scanNextSaving = true);
-    final outcome = await _saveGuard.run(() => DatabaseService.instance.addCopies(
-          card.id,
-          CardVariant.defaultFor(card),
-          1,
-        ));
+    final outcome = await _saveGuard.run(
+      () => DatabaseService.instance.addCopies(
+        card.id,
+        CardVariant.defaultFor(card),
+        1,
+      ),
+    );
     if (!mounted) return;
     if (outcome == ScanSaveOutcome.ignored) {
       return;
@@ -701,60 +773,51 @@ class _ScannerScreenState extends State<ScannerScreen>
         _scanNextSaving = false;
         _scanNextSaved = false;
         _capturedRectifiedBytes = null;
+        _pendingDiagnostics = null;
       });
     }
     _scan.onEvent(const ResultDismissed());
     await _startStream();
   }
 
-  Future<ParsedCardText> _ocrStrips(cv.Mat rectifiedBgr) async {
+  Future<ParsedCardText> _ocrStrips(Uint8List displayJpeg) async {
     if (_textRecognizer == null) {
       return const ParsedCardText();
     }
     // Bottom ~12% carries number; top ~14% carries name. Try 0°
     // first; if no collector-number pattern is found, retry 180°.
-    var bottom = await _ocrStripInternal(rectifiedBgr, 0.88, 0.12);
-    var top = await _ocrStripInternal(rectifiedBgr, 0.0, 0.14);
+    final worker = _worker;
+    Future<Map<String, Uint8List>> getStrips(bool upsideDown) {
+      if (worker != null && !worker.isDead) {
+        return worker.processOcrStrips(upsideDown: upsideDown);
+      }
+      return ScannerWorker.prepareOcrStrips(
+        displayJpeg,
+        upsideDown: upsideDown,
+      );
+    }
+
+    var strips = await getStrips(false);
+    var bottom = await _recognizeOcrStrip(strips['bottom']!);
+    var top = await _recognizeOcrStrip(strips['top']!);
     var parsed = CardTextParser.parse(bottomText: bottom, topText: top);
     if (parsed.number == null) {
-      final rotated = CardRectifier.rotate180(rectifiedBgr);
-      try {
-        bottom = await _ocrStripInternal(rotated, 0.88, 0.12);
-        top = await _ocrStripInternal(rotated, 0.0, 0.14);
-        final p2 = CardTextParser.parse(bottomText: bottom, topText: top);
-        if (p2.number != null) parsed = p2;
-      } finally {
-        rotated.dispose();
-      }
+      strips = await getStrips(true);
+      bottom = await _recognizeOcrStrip(strips['bottom']!);
+      top = await _recognizeOcrStrip(strips['top']!);
+      final p2 = CardTextParser.parse(bottomText: bottom, topText: top);
+      if (p2.number != null) parsed = p2;
     }
     return parsed;
   }
 
-  Future<String> _ocrStripInternal(
-    cv.Mat bgr,
-    double topFrac,
-    double heightFrac,
-  ) async {
+  Future<String> _recognizeOcrStrip(Uint8List encodedStrip) async {
     final recognizer = _textRecognizer;
     if (recognizer == null) return '';
-    final h = bgr.height;
-    final w = bgr.width;
-    final y0 = (h * topFrac).floor();
-    final y1 = (h * (topFrac + heightFrac)).floor().clamp(y0 + 1, h);
-    final strip = cv.Mat.fromMat(bgr, roi: cv.Rect(0, y0, w, y1 - y0));
-    final targetWidth = math.max(600, w * 2);
-    final targetHeight = math.max(80, (y1 - y0) * 2);
-    final up = cv.resize(strip, (
-      targetWidth,
-      targetHeight,
-    ), interpolation: cv.INTER_LINEAR);
-    strip.dispose();
     final tmp = File(
-      '${(await getTemporaryDirectory()).path}/scan_ocr_${DateTime.now().microsecondsSinceEpoch}.png',
+      '${(await getTemporaryDirectory()).path}/scan_ocr_${DateTime.now().microsecondsSinceEpoch}.jpg',
     );
-    final ok = cv.imwrite(tmp.path, up);
-    up.dispose();
-    if (!ok) return '';
+    await tmp.writeAsBytes(encodedStrip, flush: true);
     try {
       final recognized = await recognizer.processImage(
         InputImage.fromFilePath(tmp.path),
@@ -1126,8 +1189,8 @@ class _ScannerScreenState extends State<ScannerScreen>
                                     _scan.state == ScanState.locking) &&
                                 !_capturing &&
                                 !_initializing
-                                ? () => unawaited(_captureStill(_lastDetection))
-                                : null,
+                            ? () => unawaited(_captureStill(_lastDetection))
+                            : null,
                         child: const Text(
                           'Capture & Identify Card',
                           style: TextStyle(

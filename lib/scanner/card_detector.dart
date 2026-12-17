@@ -519,18 +519,9 @@ abstract final class CardDetector {
   }
 
   static bool _fullyInFrame(List<cv.Point> q, int w, int h) {
-    // Phase 2: Require a portrait-oriented card.
-    // Rotate frames to display orientation before checking shape;
-    // but here we check if the found quad is portrait.
-    // Portrait card ~ 63x88 (ratio 1.397).
-    final top = _len(q[0], q[1]);
-    final left = _len(q[0], q[3]);
-    final isPortrait = left > top;
-    
     final (mx, my) = minEdgeMargins(q, w, h);
     return mx >= ScannerConfig.kEdgeMarginFrac &&
-        my >= ScannerConfig.kEdgeMarginFrac &&
-        isPortrait;
+        my >= ScannerConfig.kEdgeMarginFrac;
   }
 
   static bool _shapeOk(List<cv.Point> q) => _anglesOk(q) && _sideRatiosOk(q);

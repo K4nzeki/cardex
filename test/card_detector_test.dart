@@ -31,6 +31,28 @@ void main() {
     expect(maxErr, lessThan(0.02));
   });
 
+  test('outer card quad wins over an inner printed frame', () {
+    final (yBytes, w, h, stride, truth) = _makeScene(
+      withCard: true,
+      withInnerFrame: true,
+    );
+    final result = CardDetector.detectCard(yBytes, w, h, stride);
+
+    expect(result, isNotNull);
+    final detected = result!.quad;
+    var maxErr = 0.0;
+    for (var i = 0; i < 4; i++) {
+      maxErr = math.max(
+        maxErr,
+        math.max(
+          (detected[i].x - truth[i].x).abs(),
+          (detected[i].y - truth[i].y).abs(),
+        ),
+      );
+    }
+    expect(maxErr, lessThan(0.02));
+  });
+
   test('decoy rectangles are rejected (phone 16:9 + square)', () {
     for (final (name, wFrac, hFrac) in [
       ('phone 16:9', 0.85, 0.48),
@@ -101,7 +123,7 @@ cv.Mat _matFromScene(Uint8List y, int w, int h, int stride) {
 /// Builds a 320x240 Y-plane scene: noisy dark background + a bright
 /// card-shaped rectangle (portrait-ish, slight perspective) when
 /// [withCard], else just background.
-_Scene _makeScene({required bool withCard}) {
+_Scene _makeScene({required bool withCard, bool withInnerFrame = false}) {
   const w = 320, h = 240;
   final rng = math.Random(99);
   final pixels = List<int>.generate(w * h, (_) => 70 + rng.nextInt(30));
@@ -138,6 +160,20 @@ _Scene _makeScene({required bool withCard}) {
         pixels[y * w + x] = inArt
             ? 110 + rng.nextInt(40)
             : 200 + rng.nextInt(30);
+      }
+    }
+    if (withInnerFrame) {
+      final left = (w * 0.34).round();
+      final right = (w * 0.68).round();
+      final top = (h * 0.19).round();
+      final bottom = (h * 0.79).round();
+      for (var x = left; x <= right; x++) {
+        pixels[top * w + x] = 250;
+        pixels[bottom * w + x] = 250;
+      }
+      for (var y = top; y <= bottom; y++) {
+        pixels[y * w + left] = 250;
+        pixels[y * w + right] = 250;
       }
     }
   }

@@ -1,12 +1,18 @@
+import 'dart:typed_data';
+
 import 'package:cardex/models/card_model.dart';
 import 'package:cardex/scanner/art_cropper.dart';
+import 'package:cardex/scanner/art_descriptor.dart';
 import 'package:cardex/scanner/art_index.dart';
 import 'package:cardex/scanner/art_matcher.dart';
 import 'package:cardex/scanner/card_detector.dart';
 import 'package:cardex/scanner/card_recognizer.dart';
 import 'package:cardex/scanner/card_text_parser.dart';
+import 'package:cardex/scanner/fingerprint.dart';
+import 'package:cardex/scanner/fingerprint_index.dart';
 import 'package:cardex/scanner/scan_controller.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:opencv_dart/opencv_dart.dart' as cv;
 
 void main() {
   test('clear art winner is high and OCR is never called', () async {
@@ -28,6 +34,57 @@ void main() {
     expect(result.best?.id, 'a');
     expect(result.ocrRan, isFalse);
     expect(ocrCalls, 0);
+  });
+
+  test('decisive upright art match skips the 180-degree search', () async {
+    final descriptor = ArtDescriptor(
+      phash: Uint8List(8),
+      dhash: Uint8List(8),
+      color: Uint8List(48),
+    );
+    final artIndex = ArtIndex.fromDescriptors(
+      ['winner'],
+      [ArtLayout.standard],
+      [descriptor],
+    );
+    final fingerprintIndex = FingerprintIndex.fromFingerprints(
+      ['winner'],
+      [Fingerprint(List.filled(4, 0), Uint8List(64))],
+    );
+    final rectified = cv.Mat.zeros(352, 252, cv.MatType.CV_8UC3);
+    var orientation180Calls = 0;
+    var legacyWarpCalls = 0;
+    var ocrCalls = 0;
+    try {
+      final result = await CardRecognizer(fingerprintIndex).recognizeArtwork(
+        rectifiedBgr: rectified,
+        legacyRectifiedBgr: rectified,
+        artIndex: artIndex,
+        legacyRectifiedBgrProvider: () async {
+          legacyWarpCalls++;
+          return cv.Mat.zeros(352, 252, cv.MatType.CV_8UC3);
+        },
+        cardsByIds: (_) async => [_card('winner')],
+        ocr: () async {
+          ocrCalls++;
+          return const ParsedCardText();
+        },
+        resolveOcr: (_) async => const [],
+        descriptors0: [descriptor, descriptor, descriptor],
+        descriptors180: () async {
+          orientation180Calls++;
+          return [descriptor, descriptor, descriptor];
+        },
+      );
+
+      expect(result.result.best?.id, 'winner');
+      expect(result.result.confidence, ScanConfidence.high);
+      expect(orientation180Calls, 0);
+      expect(legacyWarpCalls, 0);
+      expect(ocrCalls, 0);
+    } finally {
+      rectified.dispose();
+    }
   });
 
   test('tie resolves exactly one card with exact number and total', () async {

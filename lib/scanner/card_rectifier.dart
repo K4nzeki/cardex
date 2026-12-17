@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:opencv_dart/opencv_dart.dart' as cv;
@@ -19,8 +20,15 @@ abstract final class CardRectifier {
     int? srcWidth,
     int? srcHeight,
   }) {
-    final ordered = _order(quadPx);
-    return _warp(srcBgr, ordered, outWidth, margin - shrink, srcWidth, srcHeight);
+    final ordered = _orderAndMaybeRotate(quadPx);
+    return _warp(
+      srcBgr,
+      ordered,
+      outWidth,
+      margin - shrink,
+      srcWidth ?? srcBgr.width,
+      srcHeight ?? srcBgr.height,
+    );
   }
 
   /// Returns both (matchingWarp, displayWarp).
@@ -32,10 +40,31 @@ abstract final class CardRectifier {
     int? srcWidth,
     int? srcHeight,
   }) {
-    final ordered = _order(quadPx);
-    final matching = _warp(srcBgr, ordered, outWidth, -ScannerConfig.kRectifyShrink, srcWidth, srcHeight);
-    final display = _warp(srcBgr, ordered, outWidth, padding, srcWidth, srcHeight);
-    return (matching, display);
+    final ordered = _orderAndMaybeRotate(quadPx);
+    final boundsWidth = srcWidth ?? srcBgr.width;
+    final boundsHeight = srcHeight ?? srcBgr.height;
+    final matching = _warp(
+      srcBgr,
+      ordered,
+      outWidth,
+      -ScannerConfig.kRectifyShrink,
+      boundsWidth,
+      boundsHeight,
+    );
+    try {
+      final display = _warp(
+        srcBgr,
+        ordered,
+        outWidth,
+        padding,
+        boundsWidth,
+        boundsHeight,
+      );
+      return (matching, display);
+    } catch (_) {
+      matching.dispose();
+      rethrow;
+    }
   }
 
   static cv.Mat _warp(
@@ -47,7 +76,7 @@ abstract final class CardRectifier {
     int? srcHeight,
   ) {
     final outH = (outWidth * 1.397).round();
-    
+
     // Adjust quad with padding
     final cx = ordered.fold<int>(0, (s, p) => s + p.x) / 4;
     final cy = ordered.fold<int>(0, (s, p) => s + p.y) / 4;
@@ -59,15 +88,16 @@ abstract final class CardRectifier {
         ),
     ];
     if (srcWidth != null && srcHeight != null) {
-      adjusted = [
+      final clamped = [
         for (final p in adjusted)
-          cv.Point(
-            p.x.clamp(0, srcWidth - 1),
-            p.y.clamp(0, srcHeight - 1),
-          ),
+          cv.Point(p.x.clamp(0, srcWidth - 1), p.y.clamp(0, srcHeight - 1)),
       ];
+      for (final p in adjusted) {
+        p.dispose();
+      }
+      adjusted = clamped;
     }
-    
+
     final dst = cv.VecPoint.fromList([
       cv.Point(0, 0),
       cv.Point(outWidth - 1, 0),
@@ -75,15 +105,21 @@ abstract final class CardRectifier {
       cv.Point(0, outH - 1),
     ]);
     final src = cv.VecPoint.fromList(adjusted);
-    final m = cv.getPerspectiveTransform(src, dst);
-    src.dispose();
-    dst.dispose();
-    final warped = cv.warpPerspective(srcBgr, m, (outWidth, outH));
-    m.dispose();
-    return warped;
+    for (final p in adjusted) {
+      p.dispose();
+    }
+    cv.Mat? transform;
+    try {
+      transform = cv.getPerspectiveTransform(src, dst);
+      return cv.warpPerspective(srcBgr, transform, (outWidth, outH));
+    } finally {
+      transform?.dispose();
+      src.dispose();
+      dst.dispose();
+    }
   }
 
-  static List<cv.Point> _order(List<cv.Point> pts) {
+  static List<cv.Point> _orderAndMaybeRotate(List<cv.Point> pts) {
     var tl = pts.first, tr = pts.first, br = pts.first, bl = pts.first;
     for (final p in pts) {
       if (p.x + p.y < tl.x + tl.y) tl = p;
@@ -91,7 +127,19 @@ abstract final class CardRectifier {
       if (p.x - p.y > tr.x - tr.y) tr = p;
       if (p.x - p.y < bl.x - bl.y) bl = p;
     }
-    return [tl, tr, br, bl];
+    final ordered = [tl, tr, br, bl];
+    final topLength = _distance(tl, tr);
+    final sideLength = _distance(tl, bl);
+    if (topLength > sideLength) {
+      return [tr, br, bl, tl];
+    }
+    return ordered;
+  }
+
+  static double _distance(cv.Point a, cv.Point b) {
+    final dx = (a.x - b.x).toDouble();
+    final dy = (a.y - b.y).toDouble();
+    return math.sqrt(dx * dx + dy * dy);
   }
 
   /// Rotates a warped card 180° (for upside-down fingerprint/OCR).

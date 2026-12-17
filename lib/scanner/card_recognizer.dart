@@ -480,12 +480,16 @@ class CardRecognizer {
     required Future<List<CardModel>> Function(Iterable<String> ids) cardsByIds,
     required Future<ParsedCardText> Function() ocr,
     required Future<List<CardModel>> Function(ParsedCardText parsed) resolveOcr,
+    Future<cv.Mat> Function()? legacyRectifiedBgrProvider,
+    List<ArtDescriptor>? descriptors0,
+    Future<List<ArtDescriptor>> Function()? descriptors180,
     Map<String, int> timingsMs = const {},
   }) async {
     final timings = Map<String, int>.from(timingsMs);
     if (!artIndex.isAvailable) {
-      final fallback = await _legacyFallback(
+      final fallback = await _legacyFallbackUsingProvider(
         legacyRectifiedBgr,
+        legacyRectifiedBgrProvider,
         ocr,
         resolveOcr,
         cardsByIds,
@@ -502,17 +506,32 @@ class CardRecognizer {
     }
 
     final sw = Stopwatch()..start();
-    final candidates0 = await _artCandidates(rectifiedBgr, artIndex);
+    final candidates0 = descriptors0 == null
+        ? await _artCandidates(rectifiedBgr, artIndex)
+        : _artCandidatesFromDescriptors(descriptors0, artIndex);
     timings['art0'] = sw.elapsedMilliseconds;
-    sw.reset();
-    final rotated = CardRectifier.rotate180(rectifiedBgr);
-    List<ArtCandidate> candidates180;
-    try {
-      candidates180 = await _artCandidates(rotated, artIndex);
-    } finally {
-      rotated.dispose();
+    final uprightEvaluation = ArtMatcher.evaluate(
+      candidates0: candidates0,
+      candidates180: const [],
+    );
+    List<ArtCandidate> candidates180 = const [];
+    if (uprightEvaluation.decision != ArtDecision.high) {
+      sw.reset();
+      if (descriptors180 != null) {
+        candidates180 = _artCandidatesFromDescriptors(
+          await descriptors180(),
+          artIndex,
+        );
+      } else {
+        final rotated = CardRectifier.rotate180(rectifiedBgr);
+        try {
+          candidates180 = await _artCandidates(rotated, artIndex);
+        } finally {
+          rotated.dispose();
+        }
+      }
+      timings['art180'] = sw.elapsedMilliseconds;
     }
-    timings['art180'] = sw.elapsedMilliseconds;
 
     final evaluation = ArtMatcher.evaluate(
       candidates0: candidates0,
@@ -556,7 +575,11 @@ class CardRecognizer {
       );
     }
 
-    final cards = await cardsByIds(candidates.take(30).map((c) => c.cardId));
+    final cards = await cardsByIds(
+      candidates
+          .take(evaluation.decision == ArtDecision.high ? 5 : 30)
+          .map((c) => c.cardId),
+    );
     final cardById = {for (final card in cards) card.id: card};
     final bestCard = cardById[best.cardId];
     if (bestCard == null) {
@@ -621,8 +644,9 @@ class CardRecognizer {
       );
     }
 
-    final fallback = await _legacyFallback(
+    final fallback = await _legacyFallbackUsingProvider(
       legacyRectifiedBgr,
+      legacyRectifiedBgrProvider,
       ocr,
       resolveOcr,
       cardsByIds,
@@ -664,6 +688,60 @@ class CardRecognizer {
     final candidates = byId.values.toList()
       ..sort((a, b) => b.similarity.compareTo(a.similarity));
     return candidates.take(ScannerConfig.kArtTopK).toList();
+  }
+
+  List<ArtCandidate> _artCandidatesFromDescriptors(
+    List<ArtDescriptor> descriptors,
+    ArtIndex artIndex,
+  ) {
+    if (descriptors.length != ArtLayout.values.length) {
+      throw ArgumentError.value(
+        descriptors.length,
+        'descriptors.length',
+        'must match the number of art layouts',
+      );
+    }
+    final byId = <String, ArtCandidate>{};
+    for (var i = 0; i < ArtLayout.values.length; i++) {
+      final layout = ArtLayout.values[i];
+      for (final candidate in artIndex.topK(
+        descriptors[i],
+        k: ScannerConfig.kArtTopK,
+        layout: layout,
+      )) {
+        final previous = byId[candidate.cardId];
+        if (previous == null || candidate.similarity > previous.similarity) {
+          byId[candidate.cardId] = candidate;
+        }
+      }
+    }
+    final candidates = byId.values.toList()
+      ..sort((a, b) => b.similarity.compareTo(a.similarity));
+    return candidates.take(ScannerConfig.kArtTopK).toList();
+  }
+
+  Future<ScanResult> _legacyFallbackUsingProvider(
+    cv.Mat fallbackRectifiedBgr,
+    Future<cv.Mat> Function()? provider,
+    Future<ParsedCardText> Function() ocr,
+    Future<List<CardModel>> Function(ParsedCardText parsed) resolveOcr,
+    Future<List<CardModel>> Function(Iterable<String> ids) cardsByIds,
+    Map<String, int> timings,
+  ) async {
+    final rectified = provider == null
+        ? fallbackRectifiedBgr
+        : await provider();
+    try {
+      return await _legacyFallback(
+        rectified,
+        ocr,
+        resolveOcr,
+        cardsByIds,
+        timings,
+      );
+    } finally {
+      if (!identical(rectified, fallbackRectifiedBgr)) rectified.dispose();
+    }
   }
 
   Future<ScanResult> _legacyFallback(

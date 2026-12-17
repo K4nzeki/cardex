@@ -131,6 +131,25 @@ abstract final class ScannerConfig {
   /// for ML Kit instead of relying on upscaling a 252 px strip.
   static const int kOcrWarpWidth = 600;
 
+  /// Minimum encoded OCR strip dimensions preserve the previous ML Kit
+  /// preprocessing size when the source crop is narrower than 600 px.
+  static const int kOcrStripMinWidth = 600;
+  static const int kOcrStripMinHeight = 80;
+  static const int kOcrStripUpscale = 2;
+
+  /// Full-resolution still width used only for deferred debug diagnostics.
+  static const int kDebugStillPreviewWidth = 640;
+
+  /// Card name and collector-number OCR strip locations on the display warp.
+  static const double kOcrNumberStripTop = 0.88;
+  static const double kOcrNumberStripHeight = 0.12;
+  static const double kOcrNameStripTop = 0.0;
+  static const double kOcrNameStripHeight = 0.14;
+
+  /// Worker requests include full-resolution decoding and have a generous
+  /// timeout to allow slower Android devices to finish native OpenCV work.
+  static const int kStillWorkerTimeoutSeconds = 30;
+
   /// Live preview analysis width (downscaled Y plane). Prompt: ~320px.
   static const int kLiveAnalysisWidth = 320;
 

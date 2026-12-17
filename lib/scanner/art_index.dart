@@ -178,7 +178,7 @@ class ArtIndex {
           1 -
           ScannerConfig.kArtHashSimilarityWeight * hashDist / 128 -
           ScannerConfig.kArtColorSimilarityWeight * colorDist;
-      candidates.add((
+      final candidate = (
         cardId: ids[i],
         layout: layouts[i],
         similarity: similarity,
@@ -186,12 +186,29 @@ class ArtIndex {
         pHashDist: pHashDist,
         dHashDist: dHashDist,
         colorDist: colorDist,
-      ));
+      );
+      if (candidates.length == k &&
+          _compareCandidates(candidate, candidates.last) >= 0) {
+        continue;
+      }
+      var low = 0;
+      var high = candidates.length;
+      while (low < high) {
+        final middle = (low + high) ~/ 2;
+        if (_compareCandidates(candidate, candidates[middle]) < 0) {
+          high = middle;
+        } else {
+          low = middle + 1;
+        }
+      }
+      candidates.insert(low, candidate);
+      if (candidates.length > k) candidates.removeLast();
     }
-    candidates.sort((a, b) {
-      final bySimilarity = b.similarity.compareTo(a.similarity);
-      return bySimilarity != 0 ? bySimilarity : a.cardId.compareTo(b.cardId);
-    });
-    return candidates.take(k).toList(growable: false);
+    return List<ArtCandidate>.unmodifiable(candidates);
+  }
+
+  static int _compareCandidates(ArtCandidate a, ArtCandidate b) {
+    final bySimilarity = b.similarity.compareTo(a.similarity);
+    return bySimilarity != 0 ? bySimilarity : a.cardId.compareTo(b.cardId);
   }
 }
