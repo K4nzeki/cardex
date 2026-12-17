@@ -102,11 +102,7 @@ class ScannerToast extends StatelessWidget {
   final String text;
   final bool isError;
 
-  const ScannerToast({
-    super.key,
-    required this.text,
-    this.isError = false,
-  });
+  const ScannerToast({super.key, required this.text, this.isError = false});
 
   @override
   Widget build(BuildContext context) {
@@ -185,9 +181,7 @@ class ScannerMatchPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final options = (candidates.isEmpty
-            ? <CardModel>[if (card != null) card!]
-            : candidates)
+    final options = (candidates.isEmpty ? <CardModel>[?card] : candidates)
         .take(5)
         .toList();
     final selected = selectedCard ?? card;
@@ -230,148 +224,152 @@ class ScannerMatchPanel extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                Center(
-                  child: Container(
-                    width: 36,
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color: context.rc(AppTheme.hairline),
-                      borderRadius: BorderRadius.circular(999),
+                  Center(
+                    child: Container(
+                      width: 36,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: context.rc(AppTheme.hairline),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
                     ),
                   ),
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  title,
-                  style: AppTheme.title.r(context).copyWith(
-                    fontSize: 20,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-                if (selected != null) ...[
-                  const SizedBox(height: 2),
-                  Text(
-                    '${selected.displayName} · ${selected.setName} · #${selected.number}',
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: AppTheme.subhead.r(context),
-                  ),
-                ],
-                const SizedBox(height: 12),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    if (capturedPhoto != null)
-                      _thumbnail(capturedPhoto!, 'Your scan'),
-                    if (capturedPhoto != null && selected != null)
-                      const SizedBox(width: 18),
-                    if (selected != null)
-                      _thumbnail(
-                        CardFace(
-                          card: selected,
-                          variant: CardVariant.defaultFor(selected),
-                          foilIntensity: 0,
-                          offlineOnly: false,
-                        ),
-                        'Candidate',
-                      ),
-                  ],
-                ),
-                if (options.isNotEmpty &&
-                    (options.length > 1 || selected == null)) ...[
                   const SizedBox(height: 12),
-                  const Text('Other possible matches', style: AppTheme.caption),
-                  const SizedBox(height: 6),
-                  SizedBox(
-                    height: 118,
-                    child: ListView.separated(
-                      scrollDirection: Axis.horizontal,
-                      itemCount: options.length,
-                      separatorBuilder: (_, _) => const SizedBox(width: 8),
-                      itemBuilder: (context, index) {
-                        final candidate = options[index];
-                        final isSelected = candidate.id == selected?.id;
-                        return GestureDetector(
-                          onTap: saving ? null : () => onSelect(candidate),
-                          child: Container(
-                            width: 76,
-                            padding: const EdgeInsets.all(4),
-                            decoration: BoxDecoration(
-                              color: context.rc(AppTheme.elevatedSurface),
-                              borderRadius: BorderRadius.circular(8),
-                              border: Border.all(
-                                color: isSelected
-                                    ? context.rc(AppTheme.actionBlue)
-                                    : context.rc(AppTheme.separator),
-                                width: isSelected ? 2 : 1,
+                  Text(
+                    title,
+                    style: AppTheme.title
+                        .r(context)
+                        .copyWith(fontSize: 20, fontWeight: FontWeight.bold),
+                  ),
+                  if (selected != null) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      '${selected.displayName} · ${selected.setName} · #${selected.number}',
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTheme.subhead.r(context),
+                    ),
+                  ],
+                  const SizedBox(height: 12),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      if (capturedPhoto != null)
+                        _thumbnail(capturedPhoto!, 'Your scan'),
+                      if (capturedPhoto != null && selected != null)
+                        const SizedBox(width: 18),
+                      if (selected != null)
+                        _thumbnail(
+                          CardFace(
+                            card: selected,
+                            variant: CardVariant.defaultFor(selected),
+                            foilIntensity: 0,
+                            offlineOnly: false,
+                          ),
+                          'Candidate',
+                        ),
+                    ],
+                  ),
+                  if (options.isNotEmpty &&
+                      (options.length > 1 || selected == null)) ...[
+                    const SizedBox(height: 12),
+                    const Text(
+                      'Other possible matches',
+                      style: AppTheme.caption,
+                    ),
+                    const SizedBox(height: 6),
+                    SizedBox(
+                      height: 118,
+                      child: ListView.separated(
+                        scrollDirection: Axis.horizontal,
+                        itemCount: options.length,
+                        separatorBuilder: (_, _) => const SizedBox(width: 8),
+                        itemBuilder: (context, index) {
+                          final candidate = options[index];
+                          final isSelected = candidate.id == selected?.id;
+                          return GestureDetector(
+                            onTap: saving ? null : () => onSelect(candidate),
+                            child: Container(
+                              width: 76,
+                              padding: const EdgeInsets.all(4),
+                              decoration: BoxDecoration(
+                                color: context.rc(AppTheme.elevatedSurface),
+                                borderRadius: BorderRadius.circular(8),
+                                border: Border.all(
+                                  color: isSelected
+                                      ? context.rc(AppTheme.actionBlue)
+                                      : context.rc(AppTheme.separator),
+                                  width: isSelected ? 2 : 1,
+                                ),
+                              ),
+                              child: Column(
+                                children: [
+                                  Expanded(
+                                    child: CardFace(
+                                      card: candidate,
+                                      variant: CardVariant.defaultFor(
+                                        candidate,
+                                      ),
+                                      foilIntensity: 0,
+                                      offlineOnly: false,
+                                    ),
+                                  ),
+                                  Text(
+                                    candidate.number,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: AppTheme.caption.r(context),
+                                  ),
+                                ],
                               ),
                             ),
-                            child: Column(
-                              children: [
-                                Expanded(
-                                  child: CardFace(
-                                    card: candidate,
-                                    variant: CardVariant.defaultFor(candidate),
-                                    foilIntensity: 0,
-                                    offlineOnly: false,
-                                  ),
-                                ),
-                                Text(
-                                  candidate.number,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: AppTheme.caption.r(context),
-                                ),
-                              ],
-                            ),
-                          ),
-                        );
-                      },
-                    ),
-                  ),
-                ],
-                const SizedBox(height: 12),
-                CupertinoButton(
-                  color: context.rc(AppTheme.actionBlue),
-                  borderRadius: BorderRadius.circular(15),
-                  padding: const EdgeInsets.symmetric(vertical: 12),
-                  onPressed: saving || selected == null ? null : onConfirm,
-                  child: Text(
-                    saving ? 'Saving…' : 'Confirm match',
-                    style: const TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w600,
-                      color: Color(0xFFFFFFFF),
-                    ),
-                  ),
-                ),
-                Row(
-                  children: [
-                    Expanded(
-                      child: CupertinoButton(
-                        padding: const EdgeInsets.symmetric(vertical: 8),
-                        onPressed: saving ? null : onScanAgain,
-                        child: const Text('Scan again'),
-                      ),
-                    ),
-                    Expanded(
-                      child: CupertinoButton(
-                        padding: const EdgeInsets.symmetric(vertical: 8),
-                        onPressed: saving ? null : onSearchManually,
-                        child: const Text('Search manually'),
+                          );
+                        },
                       ),
                     ),
                   ],
-                ),
-                CupertinoButton(
-                  padding: const EdgeInsets.symmetric(vertical: 4),
-                  onPressed: saving ? null : onCancel,
-                  child: const Text('Cancel'),
-                ),
-              ],
+                  const SizedBox(height: 12),
+                  CupertinoButton(
+                    color: context.rc(AppTheme.actionBlue),
+                    borderRadius: BorderRadius.circular(15),
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    onPressed: saving || selected == null ? null : onConfirm,
+                    child: Text(
+                      saving ? 'Saving…' : 'Confirm match',
+                      style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFFFFFFFF),
+                      ),
+                    ),
+                  ),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: CupertinoButton(
+                          padding: const EdgeInsets.symmetric(vertical: 8),
+                          onPressed: saving ? null : onScanAgain,
+                          child: const Text('Scan again'),
+                        ),
+                      ),
+                      Expanded(
+                        child: CupertinoButton(
+                          padding: const EdgeInsets.symmetric(vertical: 8),
+                          onPressed: saving ? null : onSearchManually,
+                          child: const Text('Search manually'),
+                        ),
+                      ),
+                    ],
+                  ),
+                  CupertinoButton(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    onPressed: saving ? null : onCancel,
+                    child: const Text('Cancel'),
+                  ),
+                ],
+              ),
             ),
           ),
-        ),
         ),
       ),
     );

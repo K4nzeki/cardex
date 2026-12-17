@@ -1,5 +1,3 @@
-import 'dart:typed_data';
-
 import 'package:camera/camera.dart';
 import 'package:cardex/scanner/scanner_frame_transform.dart';
 import 'package:flutter/services.dart';
