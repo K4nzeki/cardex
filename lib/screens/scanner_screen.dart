@@ -715,6 +715,7 @@ class _ScannerScreenState extends State<ScannerScreen>
   Future<void> _confirmMatch() async {
     final card = _selectedCard;
     if (card == null || _confirmingMatch) return;
+    final stopwatch = Stopwatch()..start();
     setState(() => _confirmingMatch = true);
     final outcome = await _saveGuard.run(
       () => DatabaseService.instance.addCopies(
@@ -722,6 +723,10 @@ class _ScannerScreenState extends State<ScannerScreen>
         CardVariant.defaultFor(card),
         1,
       ),
+    );
+    debugPrint(
+      '[CollectionTiming] confirmMatch outcome=${outcome.name} '
+      'total=${stopwatch.elapsedMilliseconds}ms',
     );
     if (!mounted) return;
     if (outcome == ScanSaveOutcome.ignored) {

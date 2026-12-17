@@ -5,6 +5,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import '../core/app_theme.dart';
 import '../database/database_service.dart';
 import '../models/card_model.dart';
+import '../services/collection_change_notifier.dart';
 import '../services/pricing_service.dart';
 import '../widgets/card_face.dart';
 import 'add_card_screen.dart';
@@ -36,31 +37,45 @@ class _CollectionScreenState extends State<CollectionScreen> {
   bool _loading = true;
   Object? _error;
   final Map<String, CardPrice?> _prices = {};
+  int _reloadSequence = 0;
 
   @override
   void initState() {
     super.initState();
+    CollectionChangeNotifier.instance.revision.addListener(
+      _onCollectionChanged,
+    );
     _reload();
   }
 
+  void _onCollectionChanged() {
+    if (mounted) unawaited(_reload());
+  }
+
   Future<void> _reload() async {
+    final sequence = ++_reloadSequence;
+    final stopwatch = Stopwatch()..start();
     try {
       final items = await _db.ownedItems();
-      final total = await _db.totalOwnedCopies();
-      final unique = (await _db.ownedCardIds()).length;
-      final portfolio = await _db.totalPortfolioValue();
-      if (!mounted) return;
+      final total = items.fold<int>(0, (sum, entry) => sum + entry.$2.count);
+      final unique = items.map((entry) => entry.$1.id).toSet().length;
+      if (!mounted || sequence != _reloadSequence) return;
+      _prices.clear();
       setState(() {
         _items = items;
         _totalCopies = total;
         _uniqueCards = unique;
-        _portfolioValue = portfolio;
+        _portfolioValue = _calculatePortfolioValue(items);
         _loading = false;
         _error = null;
       });
-      unawaited(_loadPrices(items));
+      debugPrint(
+        '[CollectionTiming] collectionLocal items=${items.length} '
+        'total=${stopwatch.elapsedMilliseconds}ms',
+      );
+      unawaited(_loadPrices(items, sequence));
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || sequence != _reloadSequence) return;
       setState(() {
         _error = e;
         _loading = false;
@@ -68,20 +83,44 @@ class _CollectionScreenState extends State<CollectionScreen> {
     }
   }
 
-  Future<void> _loadPrices(List<(CardModel, CollectionItem)> items) async {
+  Future<void> _loadPrices(
+    List<(CardModel, CollectionItem)> items,
+    int sequence,
+  ) async {
     final seen = <String>{};
     for (final (card, item) in items) {
       final key = '${card.id}_${item.variant.dbKey}';
       if (!seen.add(key)) continue;
       // Custom-value items never need a live price.
       if (item.customValue != null) continue;
-      final price = await PricingService.instance.fetchPriceForCard(
-        card,
-        item.variant,
-      );
-      if (!mounted) return;
-      setState(() => _prices[key] = price);
+      CardPrice? price;
+      try {
+        price = await PricingService.instance.fetchPriceForCard(
+          card,
+          item.variant,
+        );
+      } catch (error) {
+        debugPrint('[Collection] price fetch failed for ${card.id}: $error');
+      }
+      if (!mounted || sequence != _reloadSequence) return;
+      setState(() {
+        _prices[key] = price;
+        _portfolioValue = _calculatePortfolioValue(items);
+      });
     }
+  }
+
+  double _calculatePortfolioValue(List<(CardModel, CollectionItem)> items) {
+    var total = 0.0;
+    for (final (card, item) in items) {
+      if (item.customValue != null) {
+        total += item.customValue! * item.count;
+      } else {
+        final key = '${card.id}_${item.variant.dbKey}';
+        total += (_prices[key]?.usd ?? 0) * item.count;
+      }
+    }
+    return total;
   }
 
   Future<void> _openAddCard() async {
@@ -317,6 +356,14 @@ class _CollectionScreenState extends State<CollectionScreen> {
         ),
       ),
     );
+  }
+
+  @override
+  void dispose() {
+    CollectionChangeNotifier.instance.revision.removeListener(
+      _onCollectionChanged,
+    );
+    super.dispose();
   }
 
   Widget _buildVaultBanner() {

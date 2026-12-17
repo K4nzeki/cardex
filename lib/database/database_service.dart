@@ -14,6 +14,7 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart'
 import '../data/db/card_catalog_database.dart';
 import '../data/db/card_catalog_matcher.dart';
 import '../models/card_model.dart';
+import '../services/collection_change_notifier.dart';
 import '../services/ownership_service.dart';
 import '../services/pricing_service.dart';
 
@@ -268,31 +269,41 @@ class DatabaseService {
 
   Future<void> addCopies(String cardId, CardVariant variant, int count, {double? customValue}) async {
     if (count <= 0) return;
+    final stopwatch = Stopwatch()..start();
     final db = await database;
     await db.rawInsert(
       'INSERT INTO collection (card_id, variant, count, custom_value) VALUES (?, ?, ?, ?) '
       'ON CONFLICT(card_id, variant) DO UPDATE SET count = count + ?, custom_value = COALESCE(?, custom_value)',
       [cardId, variant.dbKey, count, customValue, count, customValue],
     );
+    final writeMs = stopwatch.elapsedMilliseconds;
+    CollectionChangeNotifier.instance.notifyChanged();
     try {
       await OwnershipService.instance.onAdded(cardId);
     } catch (_) {
       // Ownership bookkeeping must never break a successful write.
     }
+    debugPrint(
+      '[CollectionTiming] addCopies db=${writeMs}ms '
+      'total=${stopwatch.elapsedMilliseconds}ms card=$cardId',
+    );
   }
 
   Future<void> removeCopy(String cardId, CardVariant variant) async {
     final db = await database;
-    await db.transaction((txn) async {
-      await txn.rawUpdate(
+    final removed = await db.transaction((txn) async {
+      final updated = await txn.rawUpdate(
         'UPDATE collection SET count = count - 1 '
         'WHERE card_id = ? AND variant = ? AND count > 0',
         [cardId, variant.dbKey],
       );
-      await txn.delete('collection',
+      final deleted = await txn.delete('collection',
           where: 'card_id = ? AND variant = ? AND count <= 0',
           whereArgs: [cardId, variant.dbKey]);
+      return updated > 0 || deleted > 0;
     });
+    if (!removed) return;
+    CollectionChangeNotifier.instance.notifyChanged();
     try {
       await OwnershipService.instance.onRemoved(cardId);
     } catch (_) {
@@ -356,10 +367,11 @@ class DatabaseService {
   }
 
   /// Every owned (card, variant) pair with its copy count and custom
-  /// value, newest first — backs the Collection tab. Cards are read
-  /// from the bundled catalog; rows whose card no longer exists in the
-  /// catalog are skipped.
+  /// value, ordered by release date then name, backs the Collection tab.
+  /// Cards are read from the bundled catalog; rows whose card no longer
+  /// exists in the catalog are skipped.
   Future<List<(CardModel, CollectionItem)>> ownedItems() async {
+    final stopwatch = Stopwatch()..start();
     final db = await database;
     final rows = await db.query('collection',
         where: 'count > 0', orderBy: 'card_id ASC');
@@ -428,6 +440,10 @@ class DatabaseService {
       if (byDate != 0) return byDate;
       return a.$1.displayName.compareTo(b.$1.displayName);
     });
+    debugPrint(
+      '[CollectionTiming] ownedItems items=${items.length} '
+      'total=${stopwatch.elapsedMilliseconds}ms',
+    );
     return items;
   }
 
@@ -449,6 +465,7 @@ class DatabaseService {
   /// Display surfaces never use step 3: they show the real price or
   /// "No price available".
   Future<double> totalPortfolioValue() async {
+    final stopwatch = Stopwatch()..start();
     final items = await ownedItems();
     var sum = 0.0;
     final seen = <String, double?>{};
@@ -470,6 +487,10 @@ class DatabaseService {
       final unit = usd ?? 0.0;
       sum += unit * item.count;
     }
+    debugPrint(
+      '[CollectionTiming] totalPortfolioValue items=${items.length} '
+      'total=${stopwatch.elapsedMilliseconds}ms',
+    );
     return sum;
   }
 

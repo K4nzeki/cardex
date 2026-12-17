@@ -6,6 +6,7 @@ import '../core/app_theme.dart';
 import '../core/card_access_policy.dart';
 import '../database/database_service.dart';
 import '../models/card_model.dart';
+import '../services/collection_change_notifier.dart';
 import '../services/ownership_service.dart';
 import '../widgets/card_face.dart';
 import '../widgets/locked_card_tile.dart';
@@ -28,6 +29,7 @@ class _BrowseScreenState extends State<BrowseScreen> {
   final TextEditingController _controller = TextEditingController();
   Timer? _debounce;
   int _searchSeq = 0;
+  int _countsReloadSeq = 0;
 
   static const int _pageSize = 36;
 
@@ -65,6 +67,9 @@ class _BrowseScreenState extends State<BrowseScreen> {
     super.initState();
     _scrollController.addListener(_onScroll);
     OwnershipService.instance.revision.addListener(_onOwnershipChanged);
+    CollectionChangeNotifier.instance.revision.addListener(
+      _onCollectionChanged,
+    );
     _search('');
   }
 
@@ -73,6 +78,21 @@ class _BrowseScreenState extends State<BrowseScreen> {
     // Re-run the current query so newly owned/unowned cards re-gate
     // without a restart; typed searches stay owned-only.
     _search(_query);
+  }
+
+  void _onCollectionChanged() {
+    final sequence = ++_countsReloadSeq;
+    unawaited(_reloadCollectionCounts(sequence));
+  }
+
+  Future<void> _reloadCollectionCounts(int sequence) async {
+    try {
+      final counts = await _db.collectionCounts();
+      if (!mounted || sequence != _countsReloadSeq) return;
+      setState(() => _counts = counts);
+    } catch (error) {
+      debugPrint('[Browse] collection count refresh failed: $error');
+    }
   }
 
   /// Infinite scroll: start fetching the next page ~2 rows before the
@@ -88,6 +108,9 @@ class _BrowseScreenState extends State<BrowseScreen> {
   @override
   void dispose() {
     OwnershipService.instance.revision.removeListener(_onOwnershipChanged);
+    CollectionChangeNotifier.instance.revision.removeListener(
+      _onCollectionChanged,
+    );
     _scrollController.dispose();
     _debounce?.cancel();
     _controller.dispose();
