@@ -12,6 +12,16 @@ import 'add_card_screen.dart';
 import 'card_detail_screen.dart';
 import 'scanner_screen.dart';
 
+enum _CollectionSort {
+  name('Name A–Z'),
+  quantity('Quantity'),
+  value('Value');
+
+  const _CollectionSort(this.label);
+
+  final String label;
+}
+
 /// Screen 01: "My collection" from the Poké Vault Figma design.
 ///
 /// Features:
@@ -30,7 +40,9 @@ class CollectionScreen extends StatefulWidget {
 
 class _CollectionScreenState extends State<CollectionScreen> {
   final DatabaseService _db = DatabaseService.instance;
+  final TextEditingController _searchController = TextEditingController();
   List<(CardModel, CollectionItem)> _items = const [];
+  _CollectionSort _sort = _CollectionSort.name;
   int _totalCopies = 0;
   int _uniqueCards = 0;
   double _portfolioValue = 0.0;
@@ -123,6 +135,68 @@ class _CollectionScreenState extends State<CollectionScreen> {
     return total;
   }
 
+  List<(CardModel, CollectionItem)> get _visibleItems {
+    final query = _searchController.text.trim().toLowerCase();
+    final items = _items.where((entry) {
+      if (query.isEmpty) return true;
+      final (card, item) = entry;
+      return '${card.displayName} ${card.number} ${card.setName} '
+              '${card.setCode} ${item.variant.label}'
+          .toLowerCase()
+          .contains(query);
+    }).toList();
+
+    items.sort((a, b) {
+      final (cardA, itemA) = a;
+      final (cardB, itemB) = b;
+      switch (_sort) {
+        case _CollectionSort.name:
+          final nameOrder = cardA.displayName.toLowerCase().compareTo(
+            cardB.displayName.toLowerCase(),
+          );
+          return nameOrder != 0
+              ? nameOrder
+              : cardA.number.compareTo(cardB.number);
+        case _CollectionSort.quantity:
+          return itemB.count.compareTo(itemA.count);
+        case _CollectionSort.value:
+          double valueOf(CardModel card, CollectionItem item) {
+            final price =
+                item.customValue ??
+                _prices['${card.id}_${item.variant.dbKey}']?.usd ??
+                0;
+            return price * item.count;
+          }
+
+          return valueOf(cardB, itemB).compareTo(valueOf(cardA, itemA));
+      }
+    });
+    return items;
+  }
+
+  Future<void> _selectSort() async {
+    final selected = await showCupertinoModalPopup<_CollectionSort>(
+      context: context,
+      builder: (context) => CupertinoActionSheet(
+        title: const Text('Sort collection'),
+        actions: [
+          for (final sort in _CollectionSort.values)
+            CupertinoActionSheetAction(
+              onPressed: () => Navigator.of(context).pop(sort),
+              child: Text(sort == _sort ? '✓ ${sort.label}' : sort.label),
+            ),
+        ],
+        cancelButton: CupertinoActionSheetAction(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+      ),
+    );
+    if (selected != null && mounted) {
+      setState(() => _sort = selected);
+    }
+  }
+
   Future<void> _openAddCard() async {
     final result = await Navigator.of(context).push<bool>(
       CupertinoPageRoute<bool>(builder: (_) => const AddCardScreen()),
@@ -142,6 +216,7 @@ class _CollectionScreenState extends State<CollectionScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final visibleItems = _visibleItems;
     return CupertinoPageScaffold(
       backgroundColor: AppTheme.background,
       child: SafeArea(
@@ -172,13 +247,72 @@ class _CollectionScreenState extends State<CollectionScreen> {
                                 color: AppTheme.textPrimary,
                               ),
                             ),
-                            Text(
-                              'Pokémon 151',
-                              style: AppTheme.subhead.copyWith(
-                                fontWeight: FontWeight.w500,
+                            CupertinoButton(
+                              padding: EdgeInsets.zero,
+                              minimumSize: Size.zero,
+                              onPressed: _selectSort,
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Icon(
+                                    CupertinoIcons.sort_down,
+                                    size: 16,
+                                    color: AppTheme.brandIndigo,
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    _sort.label,
+                                    style: AppTheme.subhead.copyWith(
+                                      color: AppTheme.brandIndigo,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
                           ],
+                        ),
+                        const SizedBox(height: 10),
+                        Container(
+                          decoration: BoxDecoration(
+                            color: AppTheme.surface,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: AppTheme.separator),
+                          ),
+                          child: CupertinoTextField(
+                            controller: _searchController,
+                            prefix: const Padding(
+                              padding: EdgeInsets.only(left: 12),
+                              child: Icon(
+                                CupertinoIcons.search,
+                                size: 17,
+                                color: AppTheme.textMuted,
+                              ),
+                            ),
+                            suffix: _searchController.text.isEmpty
+                                ? null
+                                : CupertinoButton(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                    ),
+                                    minimumSize: Size.zero,
+                                    onPressed: () {
+                                      _searchController.clear();
+                                      setState(() {});
+                                    },
+                                    child: const Icon(
+                                      CupertinoIcons.xmark_circle_fill,
+                                      size: 17,
+                                      color: AppTheme.textMuted,
+                                    ),
+                                  ),
+                            placeholder: 'Search your collection',
+                            onChanged: (_) => setState(() {}),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 12,
+                            ),
+                          ),
                         ),
                         const SizedBox(height: 12),
                       ],
@@ -263,6 +397,20 @@ class _CollectionScreenState extends State<CollectionScreen> {
                       ),
                     ),
                   )
+                else if (visibleItems.isEmpty)
+                  const SliverToBoxAdapter(
+                    child: Padding(
+                      padding: EdgeInsets.symmetric(
+                        horizontal: 32,
+                        vertical: 40,
+                      ),
+                      child: Text(
+                        'No cards match your search.',
+                        textAlign: TextAlign.center,
+                        style: AppTheme.subhead,
+                      ),
+                    ),
+                  )
                 else
                   SliverPadding(
                     padding: const EdgeInsets.symmetric(horizontal: 20),
@@ -277,9 +425,9 @@ class _CollectionScreenState extends State<CollectionScreen> {
                             childAspectRatio: 63 / 88,
                           ),
                       delegate: SliverChildBuilderDelegate((context, index) {
-                        final (card, item) = _items[index];
+                        final (card, item) = visibleItems[index];
                         return _buildCardTile(card, item);
-                      }, childCount: _items.length),
+                      }, childCount: visibleItems.length),
                     ),
                   ),
                 const SliverToBoxAdapter(child: SizedBox(height: 92)),
@@ -363,6 +511,7 @@ class _CollectionScreenState extends State<CollectionScreen> {
     CollectionChangeNotifier.instance.revision.removeListener(
       _onCollectionChanged,
     );
+    _searchController.dispose();
     super.dispose();
   }
 
@@ -519,12 +668,11 @@ class _CollectionScreenState extends State<CollectionScreen> {
     final key = '${card.id}_${item.variant.dbKey}';
     final price = _prices[key];
     final usd = item.customValue ?? _prices[key]?.usd;
-    final pricedVariant =
-        item.customValue == null && price != null
-            ? variantForPricingKey(price.variantUsed)
-            : null;
-    final priceVariantSuffix = pricedVariant != null &&
-            pricedVariant != item.variant
+    final pricedVariant = item.customValue == null && price != null
+        ? variantForPricingKey(price.variantUsed)
+        : null;
+    final priceVariantSuffix =
+        pricedVariant != null && pricedVariant != item.variant
         ? ' · ${pricedVariant.label}'
         : '';
     final priceLabel = usd != null
@@ -693,5 +841,4 @@ class _CollectionScreenState extends State<CollectionScreen> {
       ),
     );
   }
-
 }

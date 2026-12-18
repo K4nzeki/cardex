@@ -11,7 +11,7 @@ import '../widgets/variant_tile.dart';
 
 ///
 /// Fields:
-///  - Name and collector number input (e.g. "Pikachu 025", "Eevee 133/165")
+///  - Name and collector number input (e.g. "Eevee 133/165")
 ///  - Live card preview once matched
 ///  - Variant selection toggle (all finishes that exist on the card)
 ///  - Quantity stepper (–, count, +) with automatic market subtotal
@@ -59,8 +59,6 @@ class _AddCardScreenState extends State<AddCardScreen> {
       _matchedCard = widget.initialCard;
       _searchController.text =
           '${widget.initialCard!.displayName} ${widget.initialCard!.number}';
-    } else {
-      _searchController.text = 'Pikachu 025';
     }
   }
 
@@ -92,7 +90,7 @@ class _AddCardScreenState extends State<AddCardScreen> {
   }
 
   /// Combined name + collector-number lookup: the matcher parses
-  /// "Pikachu 025" / "Eevee 133/165" into name terms + number, so the
+  /// "Eevee 133/165" into name terms + number, so the
   /// exact printing is pinned (same number in another set no longer
   /// wins over the named Pokémon).
   Future<void> _lookupCard(String query) async {
@@ -321,7 +319,7 @@ class _AddCardScreenState extends State<AddCardScreen> {
                           child: CupertinoTextField(
                             controller: _searchController,
                             decoration: null,
-                            placeholder: 'Pokémon name or collector number — e.g. Pikachu 025',
+                            placeholder: 'Pokémon name or collector number',
                             placeholderStyle: const TextStyle(
                               fontSize: 15,
                             ).r(context).copyWith(color: context.rc(AppTheme.textMuted)),
@@ -333,12 +331,26 @@ class _AddCardScreenState extends State<AddCardScreen> {
                             onChanged: (v) => _lookupCard(v),
                           ),
                         ),
+                        if (_searchController.text.isNotEmpty)
+                          CupertinoButton(
+                            padding: EdgeInsets.zero,
+                            minimumSize: Size.zero,
+                            onPressed: () {
+                              _searchController.clear();
+                              _lookupCard('');
+                            },
+                            child: Icon(
+                              CupertinoIcons.xmark_circle_fill,
+                              size: 18,
+                              color: context.rc(AppTheme.textMuted),
+                            ),
+                          ),
                       ],
                     ),
                   ),
                   const SizedBox(height: 6),
                   const Text(
-                    'Enter the Pokémon name with the collector number printed at the bottom of the card (e.g. “Pikachu 025” or “Eevee 133/165”) to identify the exact card.',
+                    'Enter the Pokémon name with the collector number printed at the bottom of the card (e.g. “Eevee 133/165”) to identify the exact card.',
                     style: AppTheme.caption,
                   ),
                   const SizedBox(height: 16),
@@ -467,7 +479,7 @@ class _AddCardScreenState extends State<AddCardScreen> {
                           ),
                           const SizedBox(height: 10),
                           const Text(
-                            'Try a Pokémon name with its collector number (e.g. “Pikachu 025”):',
+                            'Try a Pokémon name with its collector number (e.g. “Eevee 133/165”):',
                             style: TextStyle(
                               fontSize: 12,
                               color: CupertinoDynamicColor.withBrightness(
@@ -482,7 +494,6 @@ class _AddCardScreenState extends State<AddCardScreen> {
                             runSpacing: 6,
                             children:
                                 [
-                                  'Pikachu 025',
                                   'Eevee 133/165',
                                   'Charizard 4/102',
                                   'Pikachu 25/165',
